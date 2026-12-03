@@ -1,0 +1,7 @@
+---
+
+prober_pool_name: foo.prober_pool
+prober_dc_name: prober_pool_dc
+prober_server_a: prober_server_a
+prober_server_b: prober_server_b
+prober_server_c: prober_server_c
