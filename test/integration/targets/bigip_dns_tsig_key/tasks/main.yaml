@@ -1,0 +1,473 @@
+---
+
+- name: Remove zone left over from a previous run
+  bigip_dns_zone:
+    name: tsig-test.foo.com
+    state: absent
+
+- name: Remove nameserver left over from a previous run
+  bigip_dns_nameserver:
+    name: tsig_test_ns
+    state: absent
+
+- name: Remove TSIG key left over from a previous run
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    state: absent
+
+- name: Remove TSIG key with an application service left over from a previous run
+  bigip_dns_tsig_key:
+    name: tsig_app_key
+    state: absent
+
+- import_tasks: setup.yaml
+
+- name: Create TSIG key without a secret
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+  register: result
+  ignore_errors: true
+
+- name: Assert Create TSIG key without a secret
+  assert:
+    that:
+      - result is failed
+      - "'secret' in result.msg"
+
+- name: Create TSIG key with an unsupported algorithm
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    secret: c2VjcmV0MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=
+    algorithm: hmacsha512
+  register: result
+  ignore_errors: true
+
+- name: Assert Create TSIG key with an unsupported algorithm
+  assert:
+    that:
+      - result is failed
+      - "'algorithm' in result.msg"
+      - "'hmacsha512' in result.msg"
+
+- name: Create TSIG key - check mode
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    algorithm: hmacsha256
+    secret: c2VjcmV0MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=
+  check_mode: yes
+  register: result
+
+- name: Assert Create TSIG key - check mode
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Remove TSIG key to prove check mode did not create it
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    state: absent
+  register: result
+
+- name: Assert Remove TSIG key to prove check mode did not create it
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Create TSIG key
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    algorithm: hmacsha256
+    secret: c2VjcmV0MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=
+    description: primary
+  register: result
+
+- name: Assert Create TSIG key
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.algorithm == 'hmacsha256'
+      - result.description == 'primary'
+      - "'secret' not in result"
+
+- name: Create TSIG key - Idempotent check
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    algorithm: hmacsha256
+    secret: c2VjcmV0MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=
+    description: primary
+  register: result
+
+- name: Assert Create TSIG key - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Read back TSIG key from the device
+  bigip_command:
+    commands:
+      - list ltm dns tsig-key tsig_test_key all-properties
+  register: device
+
+- name: Assert TSIG key on the device
+  assert:
+    that:
+      - "'algorithm hmacsha256' in device.stdout[0]"
+      - "'description primary' in device.stdout[0]"
+
+- name: Different secret is ignored for an existing key when update_secret is on_create
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    secret: ZGlmZmVyZW50c2VjcmV0MTIzNDU2Nzg5MDEyMzQ=
+  register: result
+
+- name: Assert Different secret is ignored for an existing key when update_secret is on_create
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Rotate secret with update_secret always
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    secret: ZGlmZmVyZW50c2VjcmV0MTIzNDU2Nzg5MDEyMzQ=
+    update_secret: always
+  register: result
+
+- name: Assert Rotate secret with update_secret always
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - "'secret' not in result"
+
+- name: Rotate secret with update_secret always - changes every run
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    secret: ZGlmZmVyZW50c2VjcmV0MTIzNDU2Nzg5MDEyMzQ=
+    update_secret: always
+  register: result
+
+- name: Assert Rotate secret with update_secret always - changes every run
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Update with update_secret always and no secret
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    update_secret: always
+  register: result
+
+- name: Assert Update with update_secret always and no secret
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Change algorithm - check mode
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    algorithm: hmacsha1
+  check_mode: yes
+  register: result
+
+- name: Assert Change algorithm - check mode
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Change algorithm - check mode did not change the key
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    algorithm: hmacsha256
+  register: result
+
+- name: Assert Change algorithm - check mode did not change the key
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Change algorithm
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    algorithm: hmacsha1
+  register: result
+
+- name: Assert Change algorithm
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.algorithm == 'hmacsha1'
+
+- name: Change algorithm - Idempotent check
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    algorithm: hmacsha1
+  register: result
+
+- name: Assert Change algorithm - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Change algorithm to hmacmd5
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    algorithm: hmacmd5
+  register: result
+
+- name: Assert Change algorithm to hmacmd5
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.algorithm == 'hmacmd5'
+
+- name: Change description
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    description: secondary
+  register: result
+
+- name: Assert Change description
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.description == 'secondary'
+
+- name: Change description - Idempotent check
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    description: secondary
+  register: result
+
+- name: Assert Change description - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Remove description
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    description: none
+  register: result
+
+- name: Assert Remove description
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Remove description - Idempotent check
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    description: none
+  register: result
+
+- name: Assert Remove description - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Remove description - empty - Idempotent check
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    description: ''
+  register: result
+
+- name: Assert Remove description - empty - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Read back TSIG key after the changes
+  bigip_command:
+    commands:
+      - list ltm dns tsig-key tsig_test_key all-properties
+  register: device
+
+- name: Assert TSIG key on the device after the changes
+  assert:
+    that:
+      - "'description secondary' not in device.stdout[0]"
+      - "'description primary' not in device.stdout[0]"
+
+- name: Create a TSIG key with an application service
+  bigip_dns_tsig_key:
+    name: tsig_app_key
+    secret: c2VjcmV0MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=
+    app_service: /Common/dns_express_service.app/dns_express_service
+  register: result
+
+- name: Assert Create a TSIG key with an application service
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.app_service == '/Common/dns_express_service.app/dns_express_service'
+
+- name: Create a TSIG key with an application service - Idempotent check
+  bigip_dns_tsig_key:
+    name: tsig_app_key
+    secret: c2VjcmV0MTIzNDU2Nzg5MDEyMzQ1Njc4OTA=
+    app_service: /Common/dns_express_service.app/dns_express_service
+  register: result
+
+- name: Assert Create a TSIG key with an application service - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Remove TSIG key with an application service
+  bigip_dns_tsig_key:
+    name: tsig_app_key
+    state: absent
+
+- name: Change app_service
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    app_service: /Common/dns_express_service.app/dns_express_service
+  register: result
+
+- name: Assert Change app_service
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.app_service == '/Common/dns_express_service.app/dns_express_service'
+
+- name: Change app_service - Idempotent check
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    app_service: /Common/dns_express_service.app/dns_express_service
+  register: result
+
+- name: Assert Change app_service - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Remove app_service
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    app_service: none
+  register: result
+
+- name: Assert Remove app_service
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Remove app_service - Idempotent check
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    app_service: none
+  register: result
+
+- name: Assert Remove app_service - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Remove app_service - empty - Idempotent check
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    app_service: ''
+  register: result
+
+- name: Assert Remove app_service - empty - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Create a nameserver that uses the TSIG key
+  bigip_dns_nameserver:
+    name: tsig_test_ns
+    address: 10.10.10.10
+    tsig_key: tsig_test_key
+  register: result
+
+- name: Assert Create a nameserver that uses the TSIG key
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Create a zone that uses the TSIG key
+  bigip_dns_zone:
+    name: tsig-test.foo.com
+    tsig_server_key: tsig_test_key
+  register: result
+
+- name: Assert Create a zone that uses the TSIG key
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Remove the zone that uses the TSIG key
+  bigip_dns_zone:
+    name: tsig-test.foo.com
+    state: absent
+
+- name: Remove the nameserver that uses the TSIG key
+  bigip_dns_nameserver:
+    name: tsig_test_ns
+    state: absent
+
+- name: Remove TSIG key - check mode
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    state: absent
+  check_mode: yes
+  register: result
+
+- name: Assert Remove TSIG key - check mode
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Remove TSIG key
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    state: absent
+  register: result
+
+- name: Assert Remove TSIG key
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Remove TSIG key - Idempotent check
+  bigip_dns_tsig_key:
+    name: tsig_test_key
+    state: absent
+  register: result
+
+- name: Assert Remove TSIG key - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- import_tasks: teardown.yaml

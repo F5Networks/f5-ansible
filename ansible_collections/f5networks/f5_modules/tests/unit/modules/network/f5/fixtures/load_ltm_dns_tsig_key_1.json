@@ -1,0 +1,9 @@
+{
+    "name": "key1",
+    "partition": "Common",
+    "fullPath": "/Common/key1",
+    "generation": 1,
+    "algorithm": "hmacsha256",
+    "appService": "/Common/foo.app/foo",
+    "description": "Key shared with the primary DNS server"
+}

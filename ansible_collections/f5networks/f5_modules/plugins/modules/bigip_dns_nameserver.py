@@ -23,6 +23,21 @@ options:
       - Specifies the name of the nameserver.
     type: str
     required: True
+  description:
+    description:
+      - Specifies a user-defined description of the nameserver.
+      - To remove the description, specify an empty string or C(none).
+    type: str
+    version_added: "1.43.0"
+  app_service:
+    description:
+      - Specifies the name of the application service to which the nameserver belongs.
+      - If the C(strict-updates) option is enabled on the application service that owns
+        the nameserver, only that application service can modify or delete the nameserver.
+      - To remove the nameserver from its application service, specify an empty string
+        or C(none).
+    type: str
+    version_added: "1.43.0"
   address:
     description:
       - Specifies the IP address on which the DNS nameserver (client) or back-end DNS
@@ -85,9 +100,42 @@ EXAMPLES = r'''
       server: lb.mydomain.com
       user: admin
   delegate_to: localhost
+
+- name: Create a nameserver with a description, TSIG key, and application service
+  bigip_dns_nameserver:
+    name: foo
+    address: 10.10.10.10
+    description: Primary DNS Express server
+    tsig_key: axfr_key
+    app_service: /Common/foo.app/foo
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
+
+- name: Remove the description from a nameserver
+  bigip_dns_nameserver:
+    name: foo
+    description: none
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
 '''
 
 RETURN = r'''
+description:
+  description: The description of the nameserver.
+  returned: changed
+  type: str
+  sample: Primary DNS Express server
+app_service:
+  description: The application service to which the nameserver belongs.
+  returned: changed
+  type: str
+  sample: /Common/foo.app/foo
 address:
   description: Address which the nameserver listens for DNS messages.
   returned: changed
@@ -108,12 +156,14 @@ from ..module_utils.bigip import F5RestClient
 from ..module_utils.common import (
     F5ModuleError, AnsibleF5Parameters, transform_name, f5_argument_spec, fq_name
 )
+from ..module_utils.compare import cmp_str_with_none
 from ..module_utils.icontrol import tmos_version
 from ..module_utils.teem import send_teem
 
 
 class Parameters(AnsibleF5Parameters):
     api_map = {
+        'appService': 'app_service',
         'routeDomain': 'route_domain',
         'port': 'service_port',
         'tsigKey': 'tsig_key'
@@ -121,6 +171,8 @@ class Parameters(AnsibleF5Parameters):
 
     api_attributes = [
         'address',
+        'appService',
+        'description',
         'routeDomain',
         'port',
         'tsigKey'
@@ -128,6 +180,8 @@ class Parameters(AnsibleF5Parameters):
 
     returnables = [
         'address',
+        'app_service',
+        'description',
         'service_port',
         'route_domain',
         'tsig_key',
@@ -135,6 +189,8 @@ class Parameters(AnsibleF5Parameters):
 
     updatables = [
         'address',
+        'app_service',
+        'description',
         'service_port',
         'route_domain',
         'tsig_key',
@@ -146,6 +202,22 @@ class ApiParameters(Parameters):
 
 
 class ModuleParameters(Parameters):
+    @property
+    def description(self):
+        if self._values['description'] is None:
+            return None
+        elif self._values['description'] in ['none', '']:
+            return ''
+        return self._values['description']
+
+    @property
+    def app_service(self):
+        if self._values['app_service'] is None:
+            return None
+        elif self._values['app_service'] in ['none', '']:
+            return ''
+        return self._values['app_service']
+
     @property
     def tsig_key(self):
         if self._values['tsig_key'] in [None, '']:
@@ -211,6 +283,14 @@ class Difference(object):
                 return attr1
         except AttributeError:
             return attr1
+
+    @property
+    def description(self):
+        return cmp_str_with_none(self.want.description, self.have.description)
+
+    @property
+    def app_service(self):
+        return cmp_str_with_none(self.want.app_service, self.have.app_service)
 
     @property
     def tsig_key(self):
@@ -423,6 +503,8 @@ class ArgumentSpec(object):
         self.supports_check_mode = True
         argument_spec = dict(
             name=dict(required=True),
+            description=dict(),
+            app_service=dict(),
             address=dict(),
             service_port=dict(),
             route_domain=dict(),

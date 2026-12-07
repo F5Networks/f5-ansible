@@ -8,3 +8,13 @@
   bigip_command:
     commands:
       - create ltm dns tsig-key key1 { secret foo }
+
+- name: Create iApp template
+  bigip_iapp_template:
+    content: "{{ lookup('file', 'dns-express-iapp.tmpl') }}"
+
+- name: Create iApp service from iApp template
+  bigip_iapp_service:
+    name: dns_express_service
+    template: dns_express_templ
+    strict_updates: no

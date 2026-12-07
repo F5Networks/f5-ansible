@@ -1,0 +1,10 @@
+---
+minor_changes:
+    - >-
+        bigip_dns_zone - new ``description`` and ``app_service`` options.
+    - >-
+        bigip_dns_nameserver - new ``description`` and ``app_service`` options.
+    - >-
+        bigip_dns_tsig_key - new module to create, update, and delete the TSIG keys used by DNS Express
+        zones and nameservers, with ``algorithm``, ``secret``, ``update_secret``, ``description``,
+        and ``app_service`` options.

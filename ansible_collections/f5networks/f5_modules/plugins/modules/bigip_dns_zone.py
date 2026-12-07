@@ -24,6 +24,21 @@ options:
         and the underscore character.
     type: str
     required: True
+  description:
+    description:
+      - Specifies a user-defined description of the DNS zone.
+      - To remove the description, specify an empty string or C(none).
+    type: str
+    version_added: "1.43.0"
+  app_service:
+    description:
+      - Specifies the name of the application service to which the DNS zone belongs.
+      - If the C(strict-updates) option is enabled on the application service that owns
+        the zone, only that application service can modify or delete the zone.
+      - To remove the DNS zone from its application service, specify an empty string
+        or C(none).
+    type: str
+    version_added: "1.43.0"
   dns_express:
     description:
       - DNS express related settings.
@@ -119,6 +134,29 @@ EXAMPLES = r'''
       user: admin
   delegate_to: localhost
 
+- name: Create a DNS zone with a description and an application service
+  bigip_dns_zone:
+    name: zone.foo.com
+    description: Authoritative zone served by DNS Express
+    app_service: /Common/foo.app/foo
+    dns_express:
+      server: dns-lab
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
+
+- name: Remove the description from a DNS zone
+  bigip_dns_zone:
+    name: zone.foo.com
+    description: none
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
+
 - name: Disable DNS express zone, change server, and modify notify_action to bypass
   bigip_dns_zone:
     name: zone.foo.com
@@ -203,6 +241,16 @@ EXAMPLES = r'''
 '''
 
 RETURN = r'''
+description:
+  description: The description of the zone.
+  returned: changed
+  type: str
+  sample: Authoritative zone served by DNS Express
+app_service:
+  description: The application service to which the zone belongs.
+  returned: changed
+  type: str
+  sample: /Common/foo.app/foo
 enabled:
   description: Whether the zone is enabled or not.
   returned: changed
@@ -254,13 +302,14 @@ from ..module_utils.bigip import F5RestClient
 from ..module_utils.common import (
     F5ModuleError, AnsibleF5Parameters, transform_name, f5_argument_spec, flatten_boolean, fq_name
 )
-from ..module_utils.compare import cmp_simple_list
+from ..module_utils.compare import cmp_simple_list, cmp_str_with_none
 from ..module_utils.icontrol import tmos_version
 from ..module_utils.teem import send_teem
 
 
 class Parameters(AnsibleF5Parameters):
     api_map = {
+        'appService': 'app_service',
         'dnsExpressEnabled': 'enabled',
         'dnsExpressAllowNotify': 'allow_notify_from',
         'dnsExpressNotifyAction': 'notify_action',
@@ -272,6 +321,8 @@ class Parameters(AnsibleF5Parameters):
     }
 
     api_attributes = [
+        'appService',
+        'description',
         'dnsExpressEnabled',
         'dnsExpressAllowNotify',
         'dnsExpressNotifyAction',
@@ -283,6 +334,8 @@ class Parameters(AnsibleF5Parameters):
     ]
 
     returnables = [
+        'app_service',
+        'description',
         'enabled',
         'allow_notify_from',
         'notify_action',
@@ -294,6 +347,8 @@ class Parameters(AnsibleF5Parameters):
     ]
 
     updatables = [
+        'app_service',
+        'description',
         'enabled',
         'allow_notify_from',
         'notify_action',
@@ -310,6 +365,22 @@ class ApiParameters(Parameters):
 
 
 class ModuleParameters(Parameters):
+    @property
+    def description(self):
+        if self._values['description'] is None:
+            return None
+        elif self._values['description'] in ['none', '']:
+            return ''
+        return self._values['description']
+
+    @property
+    def app_service(self):
+        if self._values['app_service'] is None:
+            return None
+        elif self._values['app_service'] in ['none', '']:
+            return ''
+        return self._values['app_service']
+
     @property
     def express_server(self):
         try:
@@ -409,6 +480,14 @@ class Difference(object):
             return result
         except AttributeError:
             return self.__default(param)
+
+    @property
+    def description(self):
+        return cmp_str_with_none(self.want.description, self.have.description)
+
+    @property
+    def app_service(self):
+        return cmp_str_with_none(self.want.app_service, self.have.app_service)
 
     @property
     def allow_notify_from(self):
@@ -641,6 +720,8 @@ class ArgumentSpec(object):
         self.supports_check_mode = True
         argument_spec = dict(
             name=dict(required=True),
+            description=dict(),
+            app_service=dict(),
             dns_express=dict(
                 type='dict',
                 options=dict(

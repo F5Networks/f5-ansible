@@ -640,6 +640,199 @@
       - result is success
       - result is not changed
 
+- name: Create a zone with a description
+  bigip_dns_zone:
+    name: desc.foo.com
+    description: primary
+  register: result
+
+- name: Create a zone with a description
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.description == 'primary'
+
+- name: Create a zone with a description - Idempotent check
+  bigip_dns_zone:
+    name: desc.foo.com
+    description: primary
+  register: result
+
+- name: Create a zone with a description - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Read back zone with a description from the device
+  bigip_command:
+    commands:
+      - list ltm dns zone desc.foo.com all-properties
+  register: device
+
+- name: Assert zone with a description on the device
+  assert:
+    that:
+      - "'description primary' in device.stdout[0]"
+
+- name: Remove zone with a description
+  bigip_dns_zone:
+    name: desc.foo.com
+    state: absent
+
+- name: Change description
+  bigip_dns_zone:
+    name: zone.foo.com
+    description: secondary
+  register: result
+
+- name: Change description
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.description == 'secondary'
+
+- name: Change description - Idempotent check
+  bigip_dns_zone:
+    name: zone.foo.com
+    description: secondary
+  register: result
+
+- name: Change description - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Change description - none
+  bigip_dns_zone:
+    name: zone.foo.com
+    description: none
+  register: result
+
+- name: Change description - none
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Change description - none - Idempotent check
+  bigip_dns_zone:
+    name: zone.foo.com
+    description: none
+  register: result
+
+- name: Change description - none - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Change description - empty - Idempotent check
+  bigip_dns_zone:
+    name: zone.foo.com
+    description: ''
+  register: result
+
+- name: Change description - empty - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Create a zone with an application service
+  bigip_dns_zone:
+    name: app.foo.com
+    app_service: /Common/dns_express_service.app/dns_express_service
+  register: result
+
+- name: Create a zone with an application service
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.app_service == '/Common/dns_express_service.app/dns_express_service'
+
+- name: Create a zone with an application service - Idempotent check
+  bigip_dns_zone:
+    name: app.foo.com
+    app_service: /Common/dns_express_service.app/dns_express_service
+  register: result
+
+- name: Create a zone with an application service - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Remove zone with an application service
+  bigip_dns_zone:
+    name: app.foo.com
+    state: absent
+
+- name: Change app_service
+  bigip_dns_zone:
+    name: zone.foo.com
+    app_service: /Common/dns_express_service.app/dns_express_service
+  register: result
+
+- name: Change app_service
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.app_service == '/Common/dns_express_service.app/dns_express_service'
+
+- name: Change app_service - Idempotent check
+  bigip_dns_zone:
+    name: zone.foo.com
+    app_service: /Common/dns_express_service.app/dns_express_service
+  register: result
+
+- name: Change app_service - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Change app_service - none
+  bigip_dns_zone:
+    name: zone.foo.com
+    app_service: none
+  register: result
+
+- name: Change app_service - none
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Change app_service - none - Idempotent check
+  bigip_dns_zone:
+    name: zone.foo.com
+    app_service: none
+  register: result
+
+- name: Change app_service - none - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Change app_service - empty - Idempotent check
+  bigip_dns_zone:
+    name: zone.foo.com
+    app_service: ''
+  register: result
+
+- name: Change app_service - empty - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
 - name: Remove zone
   bigip_dns_zone:
     name: zone.foo.com
