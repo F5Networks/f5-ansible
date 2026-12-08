@@ -1,0 +1,25 @@
+---
+
+- name: Remove route domain
+  bigip_routedomain:
+    id: 10
+    state: absent
+
+- name: Remove DNS Express zones used as response policy zones
+  bigip_dns_zone:
+    name: "{{ item }}"
+    state: absent
+  loop:
+    - rpz1.foo.com
+    - rpz2.foo.com
+
+- name: Delete iApp service from iApp template
+  bigip_iapp_service:
+    name: "{{ crud_service }}"
+    template: "{{ crud_template }}"
+    state: absent
+
+- name: Delete iApp template
+  bigip_iapp_template:
+    name: "{{ crud_template }}"
+    state: absent

@@ -1,0 +1,314 @@
+---
+
+- name: Log in to get an auth token for REST verification
+  uri:
+    url: "https://{{ rest_server | default(ansible_host) }}:{{ rest_port | default(bigip_port | default(443)) }}/mgmt/shared/authn/login"
+    method: POST
+    body_format: json
+    body:
+      username: "{{ rest_user | default(bigip_username) }}"
+      password: "{{ rest_password | default(bigip_password) }}"
+      loginProviderName: tmos
+    validate_certs: "{{ rest_validate_certs | default(validate_certs | default(false)) | bool }}"
+    status_code: 200
+  register: rest_login
+  no_log: true
+
+- name: Set the REST connection facts
+  set_fact:
+    rest_base_url: "https://{{ rest_server | default(ansible_host) }}:{{ rest_port | default(bigip_port | default(443)) }}"
+    rest_auth_token: "{{ rest_login.json.token.token }}"
+    rest_verify_certs: "{{ rest_validate_certs | default(validate_certs | default(false)) | bool }}"
+    crud_path: /mgmt/tm/ltm/dns/cache/resolver/~Common~crud_resolver
+  no_log: true
+
+- name: Assert the CRUD resolver does not exist before the test
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: "{{ crud_path }}"
+    rest_expected_status: 404
+
+- name: Create the CRUD resolver - check mode
+  bigip_dns_cache_resolver:
+  args: "{{ crud_resolver_full }}"
+  check_mode: yes
+  register: result
+
+- name: Assert Create the CRUD resolver - check mode
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Assert check mode did not create the CRUD resolver
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: "{{ crud_path }}"
+    rest_expected_status: 404
+
+- name: Create the CRUD resolver with every property
+  bigip_dns_cache_resolver:
+  args: "{{ crud_resolver_full }}"
+  register: result
+
+- name: Assert Create the CRUD resolver with every property
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Get the CRUD resolver after create
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: "{{ crud_path }}"
+
+- name: Assert the CRUD resolver on the device after create
+  assert:
+    that:
+      - rest_get.json.description == crud_resolver_full.description
+      - rest_get.json.appService == crud_service_path
+      - rest_get.json.allowedQueryTime == crud_resolver_full.allowed_query_time
+      - rest_get.json.answerDefaultZones == 'yes'
+      - rest_get.json.maxConcurrentQueries == crud_resolver_full.max_concurrent_queries
+      - rest_get.json.maxConcurrentTcp == crud_resolver_full.max_concurrent_tcp
+      - rest_get.json.maxConcurrentUdp == crud_resolver_full.max_concurrent_udp
+      - rest_get.json.msgCacheSize == crud_resolver_full.msg_cache_size
+      - rest_get.json.nameserverCacheCount == crud_resolver_full.nameserver_cache_count
+      - rest_get.json.nameserverMinRtt == crud_resolver_full.nameserver_min_rtt
+      - rest_get.json.nameserverTtl == crud_resolver_full.nameserver_ttl
+      - rest_get.json.randomizeQueryNameCase == 'no'
+      - rest_get.json.routeDomain == '/Common/10'
+      - rest_get.json.rrsetCacheSize == crud_resolver_full.rrset_cache_size
+      - rest_get.json.rrsetRotate == 'query-id'
+      - rest_get.json.unwantedQueryReplyThreshold == crud_resolver_full.unwanted_query_reply_threshold
+      - rest_get.json.useIpv4 == 'yes'
+      - rest_get.json.useIpv6 == 'no'
+      - rest_get.json.useTcp == 'yes'
+      - rest_get.json.useUdp == 'yes'
+      - (rest_get.json.rootHints | sort | list) == ['198.41.0.4', '199.9.14.201']
+      - (rest_get.json.forwardZones | length) == 1
+      - rest_get.json.forwardZones[0].name == 'ext.example.com'
+      - (rest_get.json.forwardZones[0].nameservers | map(attribute='name') | sort | list) == ['8.8.4.4:53', '8.8.8.8:53']
+      - (rest_get.json.localZones | map(attribute='tmName') | sort | list) == ['internal.example.net', 'landing.example.net']
+      - (rest_get.json.localZones | selectattr('tmName', 'equalto', 'internal.example.net') | first).type == 'static'
+      - (rest_get.json.localZones | selectattr('tmName', 'equalto', 'landing.example.net') | first).type == 'transparent'
+      - (rest_get.json.responsePolicyZones | length) == 1
+      - rest_get.json.responsePolicyZones[0].name == 'rpz2.foo.com'
+      - rest_get.json.responsePolicyZones[0].partition == 'Common'
+      - rest_get.json.responsePolicyZones[0].action == 'walled-garden'
+      - rest_get.json.responsePolicyZones[0].walledGarden == 'landing.example.net'
+      - rest_get.json.responsePolicyZones[0].logsAndStatsOnly == 'yes'
+
+- name: Create the CRUD resolver with every property - Idempotent check
+  bigip_dns_cache_resolver:
+  args: "{{ crud_resolver_full }}"
+  register: result
+
+- name: Assert Create the CRUD resolver with every property - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Update the scalar properties - check mode
+  bigip_dns_cache_resolver:
+  args: "{{ crud_resolver_scalars }}"
+  check_mode: yes
+  register: result
+
+- name: Assert Update the scalar properties - check mode
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Get the CRUD resolver after the check mode update
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: "{{ crud_path }}"
+
+- name: Assert check mode did not update the CRUD resolver
+  assert:
+    that:
+      - rest_get.json.description == crud_resolver_full.description
+      - rest_get.json.msgCacheSize == crud_resolver_full.msg_cache_size
+
+- name: Update the scalar properties
+  bigip_dns_cache_resolver:
+  args: "{{ crud_resolver_scalars }}"
+  register: result
+
+- name: Assert Update the scalar properties
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Get the CRUD resolver after the scalar update
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: "{{ crud_path }}"
+
+- name: Assert the CRUD resolver on the device after the scalar update
+  assert:
+    that:
+      - rest_get.json.description == crud_resolver_scalars.description
+      - rest_get.json.appService == crud_service_path
+      - rest_get.json.allowedQueryTime == crud_resolver_scalars.allowed_query_time
+      - rest_get.json.answerDefaultZones == 'no'
+      - rest_get.json.maxConcurrentQueries == crud_resolver_scalars.max_concurrent_queries
+      - rest_get.json.maxConcurrentTcp == crud_resolver_scalars.max_concurrent_tcp
+      - rest_get.json.maxConcurrentUdp == crud_resolver_scalars.max_concurrent_udp
+      - rest_get.json.msgCacheSize == crud_resolver_scalars.msg_cache_size
+      - rest_get.json.nameserverCacheCount == crud_resolver_scalars.nameserver_cache_count
+      - rest_get.json.nameserverMinRtt == crud_resolver_scalars.nameserver_min_rtt
+      - rest_get.json.nameserverTtl == crud_resolver_scalars.nameserver_ttl
+      - rest_get.json.randomizeQueryNameCase == 'yes'
+      - rest_get.json.rrsetCacheSize == crud_resolver_scalars.rrset_cache_size
+      - rest_get.json.rrsetRotate == 'none'
+      - rest_get.json.unwantedQueryReplyThreshold == crud_resolver_scalars.unwanted_query_reply_threshold
+      - rest_get.json.useIpv4 == 'yes'
+      - rest_get.json.useIpv6 == 'yes'
+      - rest_get.json.useTcp == 'no'
+      - rest_get.json.useUdp == 'yes'
+      - rest_get.json.forwardZones[0].name == 'ext.example.com'
+
+- name: Update the zones and lists
+  bigip_dns_cache_resolver:
+  args: "{{ crud_resolver_lists }}"
+  register: result
+
+- name: Assert Update the zones and lists
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Get the CRUD resolver after the zones and lists update
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: "{{ crud_path }}"
+
+- name: Assert the CRUD resolver on the device after the zones and lists update
+  assert:
+    that:
+      - (rest_get.json.forwardZones | length) == 1
+      - rest_get.json.forwardZones[0].name == 'other.example.com'
+      - (rest_get.json.forwardZones[0].nameservers | map(attribute='name') | list) == ['9.9.9.9:5353']
+      - (rest_get.json.localZones | length) == 1
+      - rest_get.json.localZones[0].tmName == 'internal.example.net'
+      - rest_get.json.localZones[0].type == 'deny'
+      - (rest_get.json.responsePolicyZones | length) == 1
+      - rest_get.json.responsePolicyZones[0].name == 'rpz1.foo.com'
+      - rest_get.json.responsePolicyZones[0].partition == 'Common'
+      - rest_get.json.responsePolicyZones[0].action == 'walled-garden'
+      - rest_get.json.responsePolicyZones[0].walledGarden == 'internal.example.net'
+      - (rest_get.json.rootHints | list) == ['198.41.0.4']
+      - rest_get.json.msgCacheSize == crud_resolver_scalars.msg_cache_size
+
+- name: Apply the final configuration - Idempotent check
+  bigip_dns_cache_resolver:
+  args: "{{ crud_resolver_final }}"
+  register: result
+
+- name: Assert Apply the final configuration - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Clear the description, application service, zones, and root hints
+  bigip_dns_cache_resolver:
+  args: "{{ crud_resolver_clear }}"
+  register: result
+
+- name: Assert Clear the description, application service, zones, and root hints
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Get the CRUD resolver after clearing
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: "{{ crud_path }}"
+
+- name: Assert the CRUD resolver on the device after clearing
+  assert:
+    that:
+      - (rest_get.json.description | default('')) == ''
+      - (rest_get.json.appService | default('none')) == 'none'
+      - (rest_get.json.forwardZones | default([]) | length) == 0
+      - (rest_get.json.localZones | default([]) | length) == 0
+      - (rest_get.json.responsePolicyZones | default([]) | length) == 0
+      - (rest_get.json.rootHints | default([]) | length) == 0
+      - rest_get.json.msgCacheSize == crud_resolver_scalars.msg_cache_size
+
+- name: Clear the description, application service, zones, and root hints - Idempotent check
+  bigip_dns_cache_resolver:
+  args: "{{ crud_resolver_clear }}"
+  register: result
+
+- name: Assert Clear the description, application service, zones, and root hints - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Remove the CRUD resolver - check mode
+  bigip_dns_cache_resolver:
+    name: crud_resolver
+    state: absent
+  check_mode: yes
+  register: result
+
+- name: Assert Remove the CRUD resolver - check mode
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Assert check mode did not remove the CRUD resolver
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: "{{ crud_path }}"
+
+- name: Remove the CRUD resolver
+  bigip_dns_cache_resolver:
+    name: crud_resolver
+    state: absent
+  register: result
+
+- name: Assert Remove the CRUD resolver
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Assert the CRUD resolver is gone from the device
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: "{{ crud_path }}"
+    rest_expected_status: 404
+
+- name: Remove the CRUD resolver - Idempotent check
+  bigip_dns_cache_resolver:
+    name: crud_resolver
+    state: absent
+  register: result
+
+- name: Assert Remove the CRUD resolver - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Log out of the REST token
+  uri:
+    url: "{{ rest_base_url }}/mgmt/shared/authz/tokens/{{ rest_auth_token }}"
+    method: DELETE
+    headers:
+      X-F5-Auth-Token: "{{ rest_auth_token }}"
+    validate_certs: "{{ rest_verify_certs }}"
+    status_code: [200, 404]
+  no_log: true

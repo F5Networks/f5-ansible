@@ -1,0 +1,97 @@
+---
+
+crud_template: dns_cache_templ
+crud_service: dns_cache_service
+crud_service_path: /Common/dns_cache_service.app/dns_cache_service
+
+crud_resolver_full:
+  name: crud_resolver
+  description: Recursive resolver
+  app_service: "{{ crud_service_path }}"
+  allowed_query_time: 300
+  answer_default_zones: true
+  forward_zones:
+    - name: ext.example.com
+      nameservers:
+        - address: 8.8.8.8
+        - address: 8.8.4.4
+          port: 53
+  local_zones:
+    - name: internal.example.net
+      type: static
+    - name: landing.example.net
+      type: transparent
+  max_concurrent_queries: 2048
+  max_concurrent_tcp: 40
+  max_concurrent_udp: 16384
+  msg_cache_size: 2097152
+  nameserver_cache_count: 20000
+  nameserver_min_rtt: 100
+  nameserver_ttl: 1200
+  randomize_query_name_case: false
+  response_policy_zones:
+    - name: rpz2.foo.com
+      action: walled-garden
+      walled_garden: landing.example.net
+      logs_and_stats_only: true
+  root_hints:
+    - 198.41.0.4
+    - 199.9.14.201
+  route_domain: 10
+  rrset_cache_size: 20971520
+  rrset_rotate: query-id
+  unwanted_query_reply_threshold: 1000000
+  use_ipv4: true
+  use_ipv6: false
+  use_tcp: true
+  use_udp: true
+
+crud_resolver_scalars:
+  name: crud_resolver
+  description: Updated resolver
+  allowed_query_time: 100
+  answer_default_zones: false
+  max_concurrent_queries: 1000
+  max_concurrent_tcp: 30
+  max_concurrent_udp: 9000
+  msg_cache_size: 4194304
+  nameserver_cache_count: 10000
+  nameserver_min_rtt: 200
+  nameserver_ttl: 600
+  randomize_query_name_case: true
+  rrset_cache_size: 41943040
+  rrset_rotate: none
+  unwanted_query_reply_threshold: 500
+  use_ipv4: true
+  use_ipv6: true
+  use_tcp: false
+  use_udp: true
+
+crud_resolver_lists:
+  name: crud_resolver
+  forward_zones:
+    - name: other.example.com
+      nameservers:
+        - address: 9.9.9.9
+          port: 5353
+  local_zones:
+    - name: internal.example.net
+      type: deny
+  response_policy_zones:
+    - name: rpz1.foo.com
+      action: walled-garden
+      walled_garden: internal.example.net
+  root_hints:
+    - 198.41.0.4
+
+crud_resolver_final: "{{ crud_resolver_full | combine(crud_resolver_scalars, crud_resolver_lists) }}"
+
+crud_resolver_clear:
+  name: crud_resolver
+  description: none
+  app_service: none
+  forward_zones: none
+  local_zones: none
+  response_policy_zones: none
+  root_hints:
+    - none

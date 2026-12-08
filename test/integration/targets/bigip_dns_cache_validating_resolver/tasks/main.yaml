@@ -1,0 +1,7 @@
+---
+
+- import_tasks: setup.yaml
+
+- import_tasks: crud.yaml
+
+- import_tasks: teardown.yaml
