@@ -1,0 +1,22 @@
+{
+    "kind": "tm:gtm:global-settings:load-balancing:load-balancingstate",
+    "selfLink": "https://localhost/mgmt/tm/gtm/global-settings/load-balancing?ver=17.5.1.3",
+    "failureRcode": "noerror",
+    "failureRcodeResponse": "disabled",
+    "failureRcodeTtl": 0,
+    "ignorePathTtl": "no",
+    "qosFactorBps": 1000000,
+    "qosFactorHitRatio": 10000,
+    "qosFactorHops": 25,
+    "qosFactorLinkCapacity": 1,
+    "qosFactorPacketRate": 10000,
+    "qosFactorRtt": 10000,
+    "qosFactorTopology": 10,
+    "qosFactorVsCapacity": 1,
+    "qosFactorVsScore": 1,
+    "respectFallbackDependency": "no",
+    "topologyAllowZeroScores": "yes",
+    "topologyLongestMatch": "yes",
+    "topologyPreferEdns0ClientSubnet": "disabled",
+    "verifyVsAvailability": "yes"
+}

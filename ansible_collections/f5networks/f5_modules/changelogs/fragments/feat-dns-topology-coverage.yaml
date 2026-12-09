@@ -1,0 +1,13 @@
+---
+minor_changes:
+    - >-
+        bigip_gtm_topology_record - new options ``description``, ``order`` and ``app_service``. The BIG-IP only applies
+        a change of the order while ``topology_longest_match`` is disabled, so the module fails when asked to change
+        the order of an existing record while it is enabled.
+    - >-
+        bigip_gtm_topology_region - new options ``description`` and ``app_service``. They are set through the REST API,
+        so their values are never passed to a shell.
+    - >-
+        bigip_gtm_global_settings_load_balancing - new module to manage the global load balancing settings of BIG-IP DNS,
+        including ``topology_longest_match``, ``topology_prefer_edns0_client_subnet``, ``topology_allow_zero_scores``,
+        the QoS factors, and the response sent when load balancing fails.

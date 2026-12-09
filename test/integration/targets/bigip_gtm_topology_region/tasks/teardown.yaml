@@ -1,25 +1,54 @@
 ---
 
-- name: Remove gtm pool
+- name: Clean up test regions
+  bigip_gtm_topology_region:
+    name: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ name1 }}"
+    - "{{ name2 }}"
+    - "{{ crud_region_full.name }}"
+    - issue_02376
+    - foo_region
+  register: cleanup_regions
+  ignore_errors: yes
+
+- name: Clean up the test iApp service
+  bigip_iapp_service:
+    name: "{{ crud_service }}"
+    template: "{{ crud_template }}"
+    state: absent
+  register: cleanup_service
+  ignore_errors: yes
+
+- name: Clean up the test iApp template
+  bigip_iapp_template:
+    name: "{{ crud_template }}"
+    state: absent
+  register: cleanup_template
+  ignore_errors: yes
+
+- name: Remove the test GTM pool
   bigip_gtm_pool:
     name: "{{ pool_name }}"
     state: absent
     type: a
+  register: cleanup_pool
+  ignore_errors: yes
 
-- name: Delete datacenter
+- name: Delete the test datacenter
   bigip_gtm_datacenter:
     name: "{{ dc_name1 }}"
     state: absent
+  register: cleanup_datacenter
+  ignore_errors: yes
 
-- name: Delete GTM region
-  bigip_command:
-    commands:
-      - tmsh delete gtm region foo_region
-
-- name: De-provision GTM on the device
-  bigip_provision:
-    module: gtm
-    state: absent
-  tags:
-    - module-provisioning
-    - deprovision-module
+- name: Report cleanup failures
+  assert:
+    that:
+      - cleanup_regions is not failed
+      - cleanup_service is not failed
+      - cleanup_template is not failed
+      - cleanup_pool is not failed
+      - cleanup_datacenter is not failed
+    fail_msg: Test cleanup failed; inspect the preceding errors and remove remaining test objects.

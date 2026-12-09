@@ -12,7 +12,8 @@ DOCUMENTATION = r'''
 module: bigip_gtm_topology_record
 short_description: Manages GTM Topology Records
 description:
-  - Manages GTM (now BIG-IP DNS) Topology Records. Once created, only topology record C(weight) can be modified.
+  - Manages GTM (now BIG-IP DNS) Topology Records. Once created, only the topology record C(weight),
+    C(description), C(order), and C(app_service) can be modified.
 version_added: "1.0.0"
 options:
   source:
@@ -150,6 +151,30 @@ options:
        - If the option is not specified when the record is created the system will set it at a default value of C(1)
        - Valid range is (0 - 4294967295)
      type: int
+  description:
+    description:
+      - Specifies a user-defined description of the topology record.
+      - To remove the description, specify an empty string or C(none).
+    type: str
+    version_added: "1.43.0"
+  order:
+    description:
+      - Specifies the position of the topology record in the evaluation order, starting at C(1).
+      - The BIG-IP evaluates the topology records in this order only when C(topology_longest_match) is disabled
+        in the global load-balancing settings, see the M(f5networks.f5_modules.bigip_gtm_global_settings_load_balancing) module.
+      - While C(topology_longest_match) is enabled, the BIG-IP ignores changes to the order of an existing record, so the
+        module fails when asked to change it. Enabling C(topology_longest_match) also sorts the records by the BIG-IP,
+        which keeps that order if the setting is disabled again.
+      - The value cannot be greater than the number of topology records, including this one.
+      - If the option is not specified when the record is created, the system adds the record at the end.
+    type: int
+    version_added: "1.43.0"
+  app_service:
+    description:
+      - Specifies the application service that the topology record belongs to, for example C(/Common/foo.app/foo).
+      - To remove the topology record from the application service, specify an empty string or C(none).
+    type: str
+    version_added: "1.43.0"
   partition:
     description:
       - Device partition to manage resources on.
@@ -211,6 +236,49 @@ EXAMPLES = r'''
       server: lb.mydomain.com
       user: admin
   delegate_to: localhost
+
+- name: Create a topology record with a description at the first position
+  bigip_gtm_topology_record:
+    source:
+      country: US
+    destination:
+      datacenter: east-dc
+    weight: 100
+    description: Send US requests to the east data center
+    order: 1
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
+
+- name: Move a topology record and assign it to an application service
+  bigip_gtm_topology_record:
+    source:
+      country: US
+    destination:
+      datacenter: east-dc
+    order: 2
+    app_service: /Common/dns.app/dns
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
+
+- name: Remove the description and the application service of a topology record
+  bigip_gtm_topology_record:
+    source:
+      country: US
+    destination:
+      datacenter: east-dc
+    description: none
+    app_service: none
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
 '''
 
 RETURN = r'''
@@ -219,6 +287,21 @@ weight:
   returned: changed
   type: int
   sample: 20
+description:
+  description: The description of the topology record.
+  returned: changed
+  type: str
+  sample: Send US requests to the east data center
+order:
+  description: The position of the topology record in the evaluation order.
+  returned: changed
+  type: int
+  sample: 1
+app_service:
+  description: The application service the topology record belongs to.
+  returned: changed
+  type: str
+  sample: /Common/dns.app/dns
 '''
 from datetime import datetime
 from ansible.module_utils.basic import (
@@ -229,6 +312,7 @@ from ..module_utils.bigip import F5RestClient
 from ..module_utils.common import (
     F5ModuleError, AnsibleF5Parameters, f5_argument_spec, flatten_boolean, fq_name
 )
+from ..module_utils.compare import cmp_str_with_none
 from ..module_utils.ipaddress import is_valid_ip_network
 from ..module_utils.icontrol import tmos_version
 from ..module_utils.teem import send_teem
@@ -237,19 +321,29 @@ from ..module_utils.teem import send_teem
 class Parameters(AnsibleF5Parameters):
     api_map = {
         'score': 'weight',
+        'appService': 'app_service',
     }
 
     api_attributes = [
         'score',
+        'description',
+        'order',
+        'appService',
     ]
 
     returnables = [
         'weight',
-        'name'
+        'name',
+        'description',
+        'order',
+        'app_service',
     ]
 
     updatables = [
         'weight',
+        'description',
+        'order',
+        'app_service',
     ]
 
 
@@ -740,6 +834,35 @@ class ModuleParameters(Parameters):
             "Valid weight must be in range 0 - 4294967295"
         )
 
+    @property
+    def description(self):
+        description = self._values['description']
+        if description is None:
+            return None
+        if description in ('', 'none'):
+            return ''
+        return description
+
+    @property
+    def app_service(self):
+        app_service = self._values['app_service']
+        if app_service is None:
+            return None
+        if app_service in ('', 'none'):
+            return ''
+        return app_service
+
+    @property
+    def order(self):
+        order = self._values['order']
+        if order is None:
+            return None
+        if order < 1:
+            raise F5ModuleError(
+                "Valid order must be 1 or greater"
+            )
+        return order
+
 
 class Changes(Parameters):
     def to_return(self):
@@ -781,6 +904,14 @@ class Difference(object):
                 return attr1
         except AttributeError:
             return attr1
+
+    @property
+    def description(self):
+        return cmp_str_with_none(self.want.description, self.have.description)
+
+    @property
+    def app_service(self):
+        return cmp_str_with_none(self.want.app_service, self.have.app_service)
 
 
 class ModuleManager(object):
@@ -866,10 +997,34 @@ class ModuleManager(object):
         self.have = self.read_current_from_device()
         if not self.should_update():
             return False
+        if self.changes.order is not None:
+            self.verify_order_can_change()
         if self.module.check_mode:
             return True
         self.update_on_device()
         return True
+
+    def verify_order_can_change(self):
+        # The BIG-IP accepts an order change with a 200 response but does not apply it
+        # while topology-longest-match is enabled.
+        uri = "https://{0}:{1}/mgmt/tm/gtm/global-settings/load-balancing".format(
+            self.client.provider['server'],
+            self.client.provider['server_port'],
+        )
+        resp = self.client.api.get(uri)
+        try:
+            response = resp.json()
+        except ValueError as ex:
+            raise F5ModuleError(str(ex))
+
+        if resp.status not in [200, 201] and not ('code' in response and response['code'] in [200, 201]):
+            raise F5ModuleError(resp.content)
+        if response.get('topologyLongestMatch') == 'yes':
+            raise F5ModuleError(
+                "The order of a topology record cannot be changed while topology-longest-match is enabled. "
+                "Disable it with the bigip_gtm_global_settings_load_balancing module "
+                "(topology_longest_match: false) and retry."
+            )
 
     def remove(self):
         if self.module.check_mode:
@@ -913,7 +1068,7 @@ class ModuleManager(object):
                 raise F5ModuleError(resp.content)
 
     def create_on_device(self):
-        params = self.changes.api_params()
+        params = dict((k, v) for k, v in self.changes.api_params().items() if v != '')
         params['name'] = self.want.name
         uri = "https://{0}:{1}/mgmt/tm/gtm/topology/".format(
             self.client.provider['server'],
@@ -1034,6 +1189,9 @@ class ArgumentSpec(object):
                 ]
             ),
             weight=dict(type='int'),
+            description=dict(),
+            order=dict(type='int'),
+            app_service=dict(),
             partition=dict(
                 default='Common',
                 fallback=(env_fallback, ['F5_PARTITION'])

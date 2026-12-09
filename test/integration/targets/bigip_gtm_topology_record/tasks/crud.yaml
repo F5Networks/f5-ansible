@@ -1,0 +1,442 @@
+---
+
+- name: Log in to get an auth token for REST verification
+  uri:
+    url: "https://{{ rest_server | default(ansible_host) }}:{{ rest_port | default(bigip_port | default(443)) }}/mgmt/shared/authn/login"
+    method: POST
+    body_format: json
+    body:
+      username: "{{ rest_user | default(bigip_username) }}"
+      password: "{{ rest_password | default(bigip_password) }}"
+      loginProviderName: tmos
+    validate_certs: "{{ rest_validate_certs | default(validate_certs | default(false)) | bool }}"
+    status_code: 200
+  register: rest_login
+  no_log: true
+
+- name: Set the REST connection facts
+  set_fact:
+    rest_base_url: "https://{{ rest_server | default(ansible_host) }}:{{ rest_port | default(bigip_port | default(443)) }}"
+    rest_auth_token: "{{ rest_login.json.token.token }}"
+    rest_verify_certs: "{{ rest_validate_certs | default(validate_certs | default(false)) | bool }}"
+  no_log: true
+
+- name: Get the topology records on the device
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: /mgmt/tm/gtm/topology
+
+- name: Check that the test iApp service does not exist
+  bigip_iapp_service:
+    name: "{{ crud_service }}"
+    template: "{{ crud_template }}"
+    state: absent
+  check_mode: yes
+  register: leftover_service
+
+- name: Check that the test iApp template does not exist
+  bigip_iapp_template:
+    name: "{{ crud_template }}"
+    state: absent
+  check_mode: yes
+  register: leftover_template
+
+- name: Assert no test objects exist before the test
+  assert:
+    that:
+      - (rest_get.json['items'] | default([]) | length) == 0
+      - rest_get.json.nextLink is not defined
+      - leftover_service is not changed
+      - leftover_template is not changed
+    fail_msg: A test object already exists on the device. Remove it or use a different device.
+
+- name: Get the global load balancing settings
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: "{{ crud_settings_path }}"
+
+- name: Remember the topology longest match setting
+  set_fact:
+    crud_original_longest_match: "{{ rest_get.json.topologyLongestMatch == 'yes' }}"
+
+- name: Test topology record properties
+  block:
+    - name: Create iApp template
+      bigip_iapp_template:
+        content: "{{ lookup('file', 'topology-iapp.tmpl') }}"
+
+    - name: Create iApp service from iApp template
+      bigip_iapp_service:
+        name: "{{ crud_service }}"
+        template: "{{ crud_template }}"
+        strict_updates: no
+
+    - name: Disable topology longest match so that the order of the records is used
+      bigip_gtm_global_settings_load_balancing:
+        topology_longest_match: no
+
+    - name: Get the global load balancing settings after disabling topology longest match
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_settings_path }}"
+
+    - name: Assert topology longest match is disabled on the device
+      assert:
+        that:
+          - rest_get.json.topologyLongestMatch == 'no'
+
+    - name: Create the first topology record - check mode
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_1_full }}"
+      check_mode: yes
+      register: result
+
+    - name: Assert Create the first topology record - check mode
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Assert check mode did not create the first topology record
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_record_1_path }}"
+        rest_expected_status: 404
+
+    - name: Create the first topology record with every property
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_1_full }}"
+      register: result
+
+    - name: Assert Create the first topology record with every property
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Get the first topology record after create
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_record_1_path }}"
+
+    - name: Assert the first topology record on the device after create
+      assert:
+        that:
+          - rest_get.json.score == crud_record_1_full.weight
+          - rest_get.json.description == crud_record_1_full.description
+          - rest_get.json.order == 1
+          - rest_get.json.appService == crud_service_path
+        fail_msg: "Unexpected device configuration: {{ rest_get.json }}"
+
+    - name: Create the first topology record with every property - Idempotent check
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_1_full }}"
+      register: result
+
+    - name: Assert Create the first topology record with every property - Idempotent check
+      assert:
+        that:
+          - result is success
+          - result is not changed
+
+    - name: Create the second topology record without an order
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_2_full }}"
+      register: result
+
+    - name: Assert Create the second topology record without an order
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Get the second topology record after create
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_record_2_path }}"
+
+    - name: Assert the second topology record was added at the end
+      assert:
+        that:
+          - rest_get.json.score == crud_record_2_full.weight
+          - rest_get.json.order == 2
+          - rest_get.json.description is not defined
+          - rest_get.json.appService is not defined
+        fail_msg: "Unexpected device configuration: {{ rest_get.json }}"
+
+    - name: Move the second topology record to the first position - check mode
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_2_moved }}"
+      check_mode: yes
+      register: result
+
+    - name: Assert Move the second topology record to the first position - check mode
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Get the second topology record after the check mode move
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_record_2_path }}"
+
+    - name: Assert check mode did not move the second topology record
+      assert:
+        that:
+          - rest_get.json.order == 2
+
+    - name: Move the second topology record to the first position
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_2_moved }}"
+      register: result
+
+    - name: Assert Move the second topology record to the first position
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Get the second topology record after the move
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_record_2_path }}"
+
+    - name: Assert the second topology record is first on the device
+      assert:
+        that:
+          - rest_get.json.order == 1
+
+    - name: Get the first topology record after the move of the second
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_record_1_path }}"
+
+    - name: Assert the first topology record is second on the device
+      assert:
+        that:
+          - rest_get.json.order == 2
+
+    - name: Update the weight and the description of the first topology record
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_1_updated }}"
+      register: result
+
+    - name: Assert Update the weight and the description of the first topology record
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Get the first topology record after the update
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_record_1_path }}"
+
+    - name: Assert the first topology record on the device after the update
+      assert:
+        that:
+          - rest_get.json.score == crud_record_1_updated.weight
+          - rest_get.json.description == crud_record_1_updated.description
+          - rest_get.json.order == 2
+          - rest_get.json.appService == crud_service_path
+        fail_msg: "Unexpected device configuration: {{ rest_get.json }}"
+
+    - name: Update the weight and the description of the first topology record - Idempotent check
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_1_updated }}"
+      register: result
+
+    - name: Assert Update the weight and the description of the first topology record - Idempotent check
+      assert:
+        that:
+          - result is success
+          - result is not changed
+
+    - name: Move the second topology record to the first position - Idempotent check
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_2_moved }}"
+      register: result
+
+    - name: Assert Move the second topology record to the first position - Idempotent check
+      assert:
+        that:
+          - result is success
+          - result is not changed
+
+    - name: Enable topology longest match
+      bigip_gtm_global_settings_load_balancing:
+        topology_longest_match: yes
+
+    - name: Change the order of the first topology record while topology longest match is enabled
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_1_reorder }}"
+      register: result
+      ignore_errors: yes
+
+    - name: Assert the order cannot be changed while topology longest match is enabled
+      assert:
+        that:
+          - result is failed
+          - "'topology-longest-match is enabled' in result.msg"
+
+    - name: Get the first topology record after the refused order change
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_record_1_path }}"
+
+    - name: Assert the refused order change did not change the order on the device
+      assert:
+        that:
+          - rest_get.json.order == 1
+
+    - name: Remove the description and the application service of the first topology record
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_1_clear }}"
+      register: result
+
+    - name: Assert Remove the description and the application service of the first topology record
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Get the first topology record after clearing
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_record_1_path }}"
+
+    - name: Assert the first topology record on the device after clearing
+      assert:
+        that:
+          - rest_get.json.description is not defined
+          - rest_get.json.appService is not defined
+          - rest_get.json.score == crud_record_1_updated.weight
+        fail_msg: "Unexpected device configuration: {{ rest_get.json }}"
+
+    - name: Remove the description and the application service of the first topology record - Idempotent check
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_1_clear }}"
+      register: result
+
+    - name: Assert Remove the description and the application service of the first topology record - Idempotent check
+      assert:
+        that:
+          - result is success
+          - result is not changed
+
+    - name: Remove the first topology record - check mode
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_1_absent }}"
+      check_mode: yes
+      register: result
+
+    - name: Assert Remove the first topology record - check mode
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Assert check mode did not remove the first topology record
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_record_1_path }}"
+
+    - name: Remove the first topology record
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_1_absent }}"
+      register: result
+
+    - name: Assert Remove the first topology record
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Assert the first topology record is gone from the device
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_record_1_path }}"
+        rest_expected_status: 404
+
+    - name: Remove the first topology record - Idempotent check
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_1_absent }}"
+      register: result
+
+    - name: Assert Remove the first topology record - Idempotent check
+      assert:
+        that:
+          - result is success
+          - result is not changed
+
+    - name: Remove the second topology record
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_2_absent }}"
+      register: result
+
+    - name: Assert Remove the second topology record
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Assert the second topology record is gone from the device
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_record_2_path }}"
+        rest_expected_status: 404
+
+  always:
+    - name: Clean up the first topology record
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_1_absent }}"
+      register: crud_cleanup_record_1
+      ignore_errors: yes
+
+    - name: Clean up the second topology record
+      bigip_gtm_topology_record:
+      args: "{{ crud_record_2_absent }}"
+      register: crud_cleanup_record_2
+      ignore_errors: yes
+
+    - name: Restore the topology longest match setting
+      bigip_gtm_global_settings_load_balancing:
+        topology_longest_match: "{{ crud_original_longest_match | bool }}"
+      register: crud_cleanup_settings
+      ignore_errors: yes
+
+    - name: Clean up iApp service
+      bigip_iapp_service:
+        name: "{{ crud_service }}"
+        template: "{{ crud_template }}"
+        state: absent
+      register: crud_cleanup_service
+      ignore_errors: yes
+
+    - name: Clean up iApp template
+      bigip_iapp_template:
+        name: "{{ crud_template }}"
+        state: absent
+      register: crud_cleanup_template
+      ignore_errors: yes
+
+    - name: Log out of the REST token
+      uri:
+        url: "{{ rest_base_url }}/mgmt/shared/authz/tokens/{{ rest_auth_token }}"
+        method: DELETE
+        headers:
+          X-F5-Auth-Token: "{{ rest_auth_token }}"
+        validate_certs: "{{ rest_verify_certs }}"
+        status_code: [200, 404]
+      no_log: true
+
+    - name: Report cleanup failures
+      assert:
+        that:
+          - crud_cleanup_record_1 is not failed
+          - crud_cleanup_record_2 is not failed
+          - crud_cleanup_settings is not failed
+          - crud_cleanup_service is not failed
+          - crud_cleanup_template is not failed
+        fail_msg: Test cleanup or settings restoration failed; inspect the preceding errors.

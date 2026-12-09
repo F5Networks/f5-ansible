@@ -93,6 +93,18 @@ options:
         description:
           - Specifies a geolocation ISP.
         type: str
+  description:
+    description:
+      - Specifies a user-defined description of the region.
+      - To remove the description, specify an empty string or C(none).
+    type: str
+    version_added: "1.43.0"
+  app_service:
+    description:
+      - Specifies the application service that the region belongs to, for example C(/Common/foo.app/foo).
+      - To remove the region from the application service, specify an empty string or C(none).
+    type: str
+    version_added: "1.43.0"
   partition:
     description:
       - Device partition to manage resources on.
@@ -155,6 +167,31 @@ EXAMPLES = r'''
       server: lb.mydomain.com
       user: admin
   delegate_to: localhost
+
+- name: Create topology region with a description and an application service
+  bigip_gtm_topology_region:
+    name: east
+    description: Eastern customers
+    app_service: /Common/dns.app/dns
+    region_members:
+      - country: US
+      - datacenter: east-dc
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
+
+- name: Remove the description and the application service of a topology region
+  bigip_gtm_topology_region:
+    name: east
+    description: none
+    app_service: none
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
 '''
 
 RETURN = r'''
@@ -163,6 +200,16 @@ name:
   returned: changed
   type: str
   sample: foobar
+description:
+  description: The description of the GTM region.
+  returned: changed
+  type: str
+  sample: Eastern customers
+app_service:
+  description: The application service the GTM region belongs to.
+  returned: changed
+  type: str
+  sample: /Common/dns.app/dns
 region_members:
   description: The list of members of the GTM region.
   returned: changed
@@ -181,7 +228,7 @@ from ..module_utils.common import (
     F5ModuleError, AnsibleF5Parameters, transform_name, f5_argument_spec, flatten_boolean, fq_name
 )
 from ..module_utils.ipaddress import is_valid_ip_network
-from ..module_utils.compare import cmp_simple_list
+from ..module_utils.compare import cmp_simple_list, cmp_str_with_none
 from ..module_utils.icontrol import tmos_version
 from ..module_utils.teem import send_teem
 
@@ -189,18 +236,25 @@ from ..module_utils.teem import send_teem
 class Parameters(AnsibleF5Parameters):
     api_map = {
         'regionMembers': 'region_members',
+        'appService': 'app_service',
     }
 
     api_attributes = [
         'regionMembers',
+        'description',
+        'appService',
     ]
 
     returnables = [
         'region_members',
+        'description',
+        'app_service',
     ]
 
     updatables = [
         'region_members',
+        'description',
+        'app_service',
     ]
 
 
@@ -499,6 +553,24 @@ class ModuleParameters(Parameters):
         return self._values['name'].strip('"\'')
 
     @property
+    def description(self):
+        description = self._values['description']
+        if description is None:
+            return None
+        if description in ('', 'none'):
+            return ''
+        return description
+
+    @property
+    def app_service(self):
+        app_service = self._values['app_service']
+        if app_service is None:
+            return None
+        if app_service in ('', 'none'):
+            return ''
+        return app_service
+
+    @property
     def region_members(self):
         result = list()
         negate = None
@@ -639,6 +711,14 @@ class Difference(object):
     def region_members(self):
         return cmp_simple_list(self.want.region_members, self.have.region_members)
 
+    @property
+    def description(self):
+        return cmp_str_with_none(self.want.description, self.have.description)
+
+    @property
+    def app_service(self):
+        return cmp_str_with_none(self.want.app_service, self.have.app_service)
+
 
 class ModuleManager(object):
     def __init__(self, *args, **kwargs):
@@ -741,6 +821,7 @@ class ModuleManager(object):
         if self.module.check_mode:
             return True
         self.create_on_device()
+        self.update_properties_on_device(skip_empty=True)
         return True
 
     def exists(self):
@@ -785,6 +866,9 @@ class ModuleManager(object):
             command = 'tmsh create gtm region {0}'.format(
                 self.tmsh_name
             )
+        return self.run_tmsh(command)
+
+    def run_tmsh(self, command):
         payload = {
             "command": "run",
             "utilCmdArgs": '-c "{0}"'.format(command)
@@ -799,6 +883,31 @@ class ModuleManager(object):
             response = resp.json()
             if 'commandResult' in response:
                 raise F5ModuleError(response['commandResult'])
+        except ValueError as ex:
+            raise F5ModuleError(str(ex))
+
+        if resp.status in [200, 201] or 'code' in response and response['code'] in [200, 201]:
+            return True
+        raise F5ModuleError(resp.content)
+
+    def update_properties_on_device(self, skip_empty=False):
+        # The description and the application service are sent through the REST API rather than tmsh,
+        # so that their values are never interpreted by a shell.
+        params = dict(
+            description=self.changes.description,
+            appService=self.changes.app_service,
+        )
+        params = dict((k, v) for k, v in params.items() if v is not None and not (skip_empty and v == ''))
+        if not params:
+            return True
+        uri = "https://{0}:{1}/mgmt/tm/gtm/region/{2}".format(
+            self.client.provider['server'],
+            self.client.provider['server_port'],
+            transform_name(self.want.partition, self.want.name)
+        )
+        resp = self.client.api.patch(uri, json=params)
+        try:
+            response = resp.json()
         except ValueError as ex:
             raise F5ModuleError(str(ex))
 
@@ -819,31 +928,8 @@ class ModuleManager(object):
                     self.tmsh_name,
                     param
                 )
-        else:
-            command = 'tmsh create gtm region {0}'.format(
-                self.tmsh_name
-            )
-
-        payload = {
-            "command": "run",
-            "utilCmdArgs": '-c "{0}"'.format(command)
-        }
-
-        uri = "https://{0}:{1}/mgmt/tm/util/bash".format(
-            self.client.provider['server'],
-            self.client.provider['server_port']
-        )
-        resp = self.client.api.post(uri, json=payload)
-        try:
-            response = resp.json()
-            if 'commandResult' in response:
-                raise F5ModuleError(response['commandResult'])
-        except ValueError as ex:
-            raise F5ModuleError(str(ex))
-
-        if resp.status in [200, 201] or 'code' in response and response['code'] in [200, 201]:
-            return True
-        raise F5ModuleError(resp.content)
+            self.run_tmsh(command)
+        return self.update_properties_on_device()
 
     def remove_from_device(self):
         uri = "https://{0}:{1}/mgmt/tm/gtm/region/{2}".format(
@@ -907,6 +993,8 @@ class ArgumentSpec(object):
                     ),
                 )
             ),
+            description=dict(),
+            app_service=dict(),
             partition=dict(
                 default='Common',
                 fallback=(env_fallback, ['F5_PARTITION'])

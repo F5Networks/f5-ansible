@@ -1,0 +1,66 @@
+---
+
+- name: Read provisioning information
+  bigip_device_info:
+    gather_subset:
+      - provision-info
+  register: topology_provision_info
+
+- name: Require GTM to be provisioned
+  assert:
+    that:
+      - topology_provision_info.provision_info | selectattr('name', 'equalto', 'gtm') | rejectattr('level', 'equalto', 'none') | list | length == 1
+    fail_msg: GTM must already be provisioned; this test does not change provisioning.
+
+- name: Check that the test datacenter does not exist
+  bigip_gtm_datacenter:
+    name: "{{ dc_name1 }}"
+    state: absent
+  check_mode: yes
+  register: preflight_datacenter
+
+- name: Check that the test pool does not exist
+  bigip_gtm_pool:
+    name: "{{ pool_name }}"
+    type: a
+    state: absent
+  check_mode: yes
+  register: preflight_pool
+
+- name: Check that the test regions do not exist
+  bigip_gtm_topology_region:
+    name: "{{ item }}"
+    state: absent
+  check_mode: yes
+  loop:
+    - foo_region
+    - "{{ name1 }}"
+    - "{{ name2 }}"
+    - "{{ crud_region_full.name }}"
+    - issue_02376
+  register: preflight_regions
+
+- name: Check that the test iApp service does not exist
+  bigip_iapp_service:
+    name: "{{ crud_service }}"
+    template: "{{ crud_template }}"
+    state: absent
+  check_mode: yes
+  register: preflight_service
+
+- name: Check that the test iApp template does not exist
+  bigip_iapp_template:
+    name: "{{ crud_template }}"
+    state: absent
+  check_mode: yes
+  register: preflight_template
+
+- name: Refuse to overwrite existing test objects
+  assert:
+    that:
+      - preflight_datacenter is not changed
+      - preflight_pool is not changed
+      - preflight_regions is not changed
+      - preflight_service is not changed
+      - preflight_template is not changed
+    fail_msg: A test object already exists; use different test names or another device.

@@ -1,0 +1,327 @@
+---
+
+- name: Log in to get an auth token for REST verification
+  uri:
+    url: "https://{{ rest_server | default(ansible_host) }}:{{ rest_port | default(bigip_port | default(443)) }}/mgmt/shared/authn/login"
+    method: POST
+    body_format: json
+    body:
+      username: "{{ rest_user | default(bigip_username) }}"
+      password: "{{ rest_password | default(bigip_password) }}"
+      loginProviderName: tmos
+    validate_certs: "{{ rest_validate_certs | default(validate_certs | default(false)) | bool }}"
+    status_code: 200
+  register: rest_login
+  no_log: true
+
+- name: Set the REST connection facts
+  set_fact:
+    rest_base_url: "https://{{ rest_server | default(ansible_host) }}:{{ rest_port | default(bigip_port | default(443)) }}"
+    rest_auth_token: "{{ rest_login.json.token.token }}"
+    rest_verify_certs: "{{ rest_validate_certs | default(validate_certs | default(false)) | bool }}"
+  no_log: true
+
+- name: Check that the test region does not exist
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: "{{ crud_region_path }}"
+    rest_expected_status: 404
+
+- name: Check that the test iApp service does not exist
+  bigip_iapp_service:
+    name: "{{ crud_service }}"
+    template: "{{ crud_template }}"
+    state: absent
+  check_mode: yes
+  register: leftover_service
+
+- name: Check that the test iApp template does not exist
+  bigip_iapp_template:
+    name: "{{ crud_template }}"
+    state: absent
+  check_mode: yes
+  register: leftover_template
+
+- name: Assert no test objects exist before the test
+  assert:
+    that:
+      - leftover_service is not changed
+      - leftover_template is not changed
+    fail_msg: A test object already exists on the device. Remove it or use a different device.
+
+- name: Test topology region properties
+  block:
+    - name: Create iApp template
+      bigip_iapp_template:
+        content: "{{ lookup('file', 'topology-region-iapp.tmpl') }}"
+
+    - name: Create iApp service from iApp template
+      bigip_iapp_service:
+        name: "{{ crud_service }}"
+        template: "{{ crud_template }}"
+        strict_updates: no
+
+    - name: Create the CRUD region - check mode
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_full }}"
+      check_mode: yes
+      register: result
+
+    - name: Assert Create the CRUD region - check mode
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Assert check mode did not create the CRUD region
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_region_path }}"
+        rest_expected_status: 404
+
+    - name: Create the CRUD region with every property
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_full }}"
+      register: result
+
+    - name: Assert Create the CRUD region with every property
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Get the CRUD region after create
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_region_path }}"
+
+    - name: Assert the CRUD region on the device after create
+      assert:
+        that:
+          - rest_get.json.description == crud_region_full.description
+          - rest_get.json.appService == crud_service_path
+          - (rest_get.json.regionMembers | map(attribute='name') | sort | list) == ['continent EU', 'country US', 'not country CA', 'subnet 10.1.1.0/24']
+        fail_msg: "Unexpected device configuration: {{ rest_get.json }}"
+
+    - name: Create the CRUD region with every property - Idempotent check
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_full }}"
+      register: result
+
+    - name: Assert Create the CRUD region with every property - Idempotent check
+      assert:
+        that:
+          - result is success
+          - result is not changed
+
+    - name: Update the description and the members - check mode
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_updated }}"
+      check_mode: yes
+      register: result
+
+    - name: Assert Update the description and the members - check mode
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Get the CRUD region after the check mode update
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_region_path }}"
+
+    - name: Assert check mode did not update the CRUD region
+      assert:
+        that:
+          - rest_get.json.description == crud_region_full.description
+          - (rest_get.json.regionMembers | length) == 4
+
+    - name: Update the description and the members
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_updated }}"
+      register: result
+
+    - name: Assert Update the description and the members
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Get the CRUD region after the update
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_region_path }}"
+
+    - name: Assert the CRUD region on the device after the update
+      assert:
+        that:
+          - rest_get.json.description == crud_region_updated.description
+          - rest_get.json.appService == crud_service_path
+          - (rest_get.json.regionMembers | map(attribute='name') | sort | list) == ['continent AS', 'subnet 10.2.2.0/24']
+        fail_msg: "Unexpected device configuration: {{ rest_get.json }}"
+
+    - name: Update the description and the members - Idempotent check
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_updated }}"
+      register: result
+
+    - name: Assert Update the description and the members - Idempotent check
+      assert:
+        that:
+          - result is success
+          - result is not changed
+
+    - name: Update only the description
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_description }}"
+      register: result
+
+    - name: Assert Update only the description
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Get the CRUD region after the description update
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_region_path }}"
+
+    - name: Assert only the description changed on the device
+      assert:
+        that:
+          - rest_get.json.description == crud_region_description.description
+          - rest_get.json.appService == crud_service_path
+          - (rest_get.json.regionMembers | map(attribute='name') | sort | list) == ['continent AS', 'subnet 10.2.2.0/24']
+
+    - name: Update only the description - Idempotent check
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_description }}"
+      register: result
+
+    - name: Assert Update only the description - Idempotent check
+      assert:
+        that:
+          - result is success
+          - result is not changed
+
+    - name: Remove the description and the application service
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_clear }}"
+      register: result
+
+    - name: Assert Remove the description and the application service
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Get the CRUD region after clearing
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_region_path }}"
+
+    - name: Assert the CRUD region on the device after clearing
+      assert:
+        that:
+          - rest_get.json.description is not defined
+          - rest_get.json.appService is not defined
+          - (rest_get.json.regionMembers | length) == 2
+        fail_msg: "Unexpected device configuration: {{ rest_get.json }}"
+
+    - name: Remove the description and the application service - Idempotent check
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_clear }}"
+      register: result
+
+    - name: Assert Remove the description and the application service - Idempotent check
+      assert:
+        that:
+          - result is success
+          - result is not changed
+
+    - name: Remove the CRUD region - check mode
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_absent }}"
+      check_mode: yes
+      register: result
+
+    - name: Assert Remove the CRUD region - check mode
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Assert check mode did not remove the CRUD region
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_region_path }}"
+
+    - name: Remove the CRUD region
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_absent }}"
+      register: result
+
+    - name: Assert Remove the CRUD region
+      assert:
+        that:
+          - result is success
+          - result is changed
+
+    - name: Assert the CRUD region is gone from the device
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_region_path }}"
+        rest_expected_status: 404
+
+    - name: Remove the CRUD region - Idempotent check
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_absent }}"
+      register: result
+
+    - name: Assert Remove the CRUD region - Idempotent check
+      assert:
+        that:
+          - result is success
+          - result is not changed
+
+  always:
+    - name: Clean up the CRUD region
+      bigip_gtm_topology_region:
+      args: "{{ crud_region_absent }}"
+      register: crud_cleanup_region
+      ignore_errors: yes
+
+    - name: Clean up iApp service
+      bigip_iapp_service:
+        name: "{{ crud_service }}"
+        template: "{{ crud_template }}"
+        state: absent
+      register: crud_cleanup_service
+      ignore_errors: yes
+
+    - name: Clean up iApp template
+      bigip_iapp_template:
+        name: "{{ crud_template }}"
+        state: absent
+      register: crud_cleanup_template
+      ignore_errors: yes
+
+    - name: Log out of the REST token
+      uri:
+        url: "{{ rest_base_url }}/mgmt/shared/authz/tokens/{{ rest_auth_token }}"
+        method: DELETE
+        headers:
+          X-F5-Auth-Token: "{{ rest_auth_token }}"
+        validate_certs: "{{ rest_verify_certs }}"
+        status_code: [200, 404]
+      no_log: true
+
+    - name: Report cleanup failures
+      assert:
+        that:
+          - crud_cleanup_region is not failed
+          - crud_cleanup_service is not failed
+          - crud_cleanup_template is not failed
+        fail_msg: Test cleanup failed; inspect the preceding errors.
