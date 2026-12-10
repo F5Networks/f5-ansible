@@ -55,7 +55,7 @@ options:
   forward_zones:
     description:
       - Forward zones associated with the cache.
-      - To remove all forward zones, specify a value of C(none).
+      - To remove all forward zones, specify an empty list, an empty string, or C(none).
     suboptions:
       name:
         description:
