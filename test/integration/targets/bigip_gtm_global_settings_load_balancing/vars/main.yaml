@@ -1,0 +1,91 @@
+---
+
+crud_settings_path: /mgmt/tm/gtm/global-settings/load-balancing
+
+crud_settings_keys:
+  - topologyLongestMatch
+  - topologyPreferEdns0ClientSubnet
+  - topologyAllowZeroScores
+  - ignorePathTtl
+  - respectFallbackDependency
+  - verifyVsAvailability
+  - failureRcodeResponse
+  - failureRcode
+  - failureRcodeTtl
+  - qosFactorBps
+  - qosFactorHitRatio
+  - qosFactorHops
+  - qosFactorLinkCapacity
+  - qosFactorPacketRate
+  - qosFactorRtt
+  - qosFactorTopology
+  - qosFactorVsCapacity
+  - qosFactorVsScore
+
+crud_settings_full:
+  topology_longest_match: no
+  topology_prefer_edns0_client_subnet: yes
+  topology_allow_zero_scores: no
+  ignore_path_ttl: yes
+  respect_fallback_dependency: yes
+  verify_vs_availability: no
+  failure_rcode_response: yes
+  failure_rcode: refused
+  failure_rcode_ttl: 30
+  qos_factor_bps: 500000
+  qos_factor_hit_ratio: 8000
+  qos_factor_hops: 50
+  qos_factor_link_capacity: 2
+  qos_factor_packet_rate: 8000
+  qos_factor_rtt: 5000
+  qos_factor_topology: 20
+  qos_factor_vs_capacity: 2
+  qos_factor_vs_score: 3
+
+crud_settings_full_expected:
+  topologyLongestMatch: 'no'
+  topologyPreferEdns0ClientSubnet: enabled
+  topologyAllowZeroScores: 'no'
+  ignorePathTtl: 'yes'
+  respectFallbackDependency: 'yes'
+  verifyVsAvailability: 'no'
+  failureRcodeResponse: enabled
+  failureRcode: refused
+  failureRcodeTtl: 30
+  qosFactorBps: 500000
+  qosFactorHitRatio: 8000
+  qosFactorHops: 50
+  qosFactorLinkCapacity: 2
+  qosFactorPacketRate: 8000
+  qosFactorRtt: 5000
+  qosFactorTopology: 20
+  qosFactorVsCapacity: 2
+  qosFactorVsScore: 3
+
+crud_settings_partial:
+  topology_longest_match: yes
+  qos_factor_topology: 15
+  failure_rcode: servfail
+
+crud_settings_partial_expected:
+  topologyLongestMatch: 'yes'
+  topologyPreferEdns0ClientSubnet: enabled
+  topologyAllowZeroScores: 'no'
+  ignorePathTtl: 'yes'
+  respectFallbackDependency: 'yes'
+  verifyVsAvailability: 'no'
+  failureRcodeResponse: enabled
+  failureRcode: servfail
+  failureRcodeTtl: 30
+  qosFactorBps: 500000
+  qosFactorHitRatio: 8000
+  qosFactorHops: 50
+  qosFactorLinkCapacity: 2
+  qosFactorPacketRate: 8000
+  qosFactorRtt: 5000
+  qosFactorTopology: 15
+  qosFactorVsCapacity: 2
+  qosFactorVsScore: 3
+
+crud_settings_invalid:
+  failure_rcode: bogus

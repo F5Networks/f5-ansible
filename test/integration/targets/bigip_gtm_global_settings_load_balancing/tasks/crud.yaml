@@ -1,0 +1,220 @@
+---
+
+- name: Log in to get an auth token for REST verification
+  uri:
+    url: "https://{{ rest_server | default(ansible_host) }}:{{ rest_port | default(bigip_port | default(443)) }}/mgmt/shared/authn/login"
+    method: POST
+    body_format: json
+    body:
+      username: "{{ rest_user | default(bigip_username) }}"
+      password: "{{ rest_password | default(bigip_password) }}"
+      loginProviderName: tmos
+    validate_certs: "{{ rest_validate_certs | default(validate_certs | default(false)) | bool }}"
+    status_code: 200
+  register: rest_login
+  no_log: true
+
+- name: Set the REST connection facts
+  set_fact:
+    rest_base_url: "https://{{ rest_server | default(ansible_host) }}:{{ rest_port | default(bigip_port | default(443)) }}"
+    rest_auth_token: "{{ rest_login.json.token.token }}"
+    rest_verify_certs: "{{ rest_validate_certs | default(validate_certs | default(false)) | bool }}"
+  no_log: true
+
+- name: Get the global load balancing settings before the test
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: "{{ crud_settings_path }}"
+
+- name: Remember the global load balancing settings
+  set_fact:
+    crud_original: "{{ rest_get.json | dict2items | selectattr('key', 'in', crud_settings_keys) | list | items2dict }}"
+
+- name: Verify the original settings are complete
+  assert:
+    that:
+      - crud_original | length == crud_settings_keys | length
+
+- name: Get existing topology records
+  include_tasks: rest-get.yaml
+  vars:
+    rest_path: /mgmt/tm/gtm/topology
+
+- name: Select settings that are safe to test
+  set_fact:
+    crud_has_records: "{{ rest_get.json['items'] | default([]) | length > 0 or rest_get.json.nextLink is defined }}"
+    crud_original_records: "{{ rest_get.json['items'] | default([]) }}"
+
+- name: Preserve longest-match when topology records exist
+  set_fact:
+    crud_test_full: "{{ crud_settings_full | dict2items | rejectattr('key', 'equalto', 'topology_longest_match') | list | items2dict if crud_has_records else crud_settings_full }}"
+    crud_test_partial: "{{ crud_settings_partial | dict2items | rejectattr('key', 'equalto', 'topology_longest_match') | list | items2dict if crud_has_records else crud_settings_partial }}"
+    crud_test_full_expected: "{{ crud_settings_full_expected | combine({'topologyLongestMatch': crud_original.topologyLongestMatch}) if crud_has_records else crud_settings_full_expected }}"
+    crud_test_partial_expected: "{{ crud_settings_partial_expected | combine({'topologyLongestMatch': crud_original.topologyLongestMatch}) if crud_has_records else crud_settings_partial_expected }}"
+    crud_restore: "{{ crud_original | dict2items | rejectattr('key', 'equalto', 'topologyLongestMatch') | list | items2dict if crud_has_records else crud_original }}"
+
+- name: Report skipped longest-match coverage
+  debug:
+    msg: Existing or paginated topology records detected; longest-match changes are skipped to preserve their order.
+  when: crud_has_records
+
+- name: Test the global load balancing settings
+  block:
+    - name: Update every setting - check mode
+      bigip_gtm_global_settings_load_balancing:
+      args: "{{ crud_test_full }}"
+      check_mode: yes
+      register: result
+
+    - name: Assert Update every setting - check mode
+      assert:
+        that:
+          - result is success
+          - result.changed == (crud_original != crud_test_full_expected)
+
+    - name: Get the global load balancing settings after the check mode update
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_settings_path }}"
+
+    - name: Assert check mode did not change the settings
+      assert:
+        that:
+          - (rest_get.json | dict2items | selectattr('key', 'in', crud_settings_keys) | list | items2dict) == crud_original
+
+    - name: Update every setting
+      bigip_gtm_global_settings_load_balancing:
+      args: "{{ crud_test_full }}"
+      register: result
+
+    - name: Assert Update every setting
+      assert:
+        that:
+          - result is success
+          - result.changed == (crud_original != crud_test_full_expected)
+
+    - name: Get the global load balancing settings after the update
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_settings_path }}"
+
+    - name: Assert the settings on the device after the update
+      assert:
+        that:
+          - (rest_get.json | dict2items | selectattr('key', 'in', crud_settings_keys) | list | items2dict) == crud_test_full_expected
+        fail_msg: "Unexpected device configuration: {{ rest_get.json }}"
+
+    - name: Update every setting - Idempotent check
+      bigip_gtm_global_settings_load_balancing:
+      args: "{{ crud_test_full }}"
+      register: result
+
+    - name: Assert Update every setting - Idempotent check
+      assert:
+        that:
+          - result is success
+          - result is not changed
+
+    - name: Update some of the settings
+      bigip_gtm_global_settings_load_balancing:
+      args: "{{ crud_test_partial }}"
+      register: result
+
+    - name: Assert Update some of the settings
+      assert:
+        that:
+          - result is success
+          - result is changed
+          - crud_has_records or result.topology_longest_match is true
+          - result.qos_factor_topology == 15
+          - result.failure_rcode == 'servfail'
+
+    - name: Get the global load balancing settings after the partial update
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_settings_path }}"
+
+    - name: Assert only the specified settings changed on the device
+      assert:
+        that:
+          - (rest_get.json | dict2items | selectattr('key', 'in', crud_settings_keys) | list | items2dict) == crud_test_partial_expected
+        fail_msg: "Unexpected device configuration: {{ rest_get.json }}"
+
+    - name: Update some of the settings - Idempotent check
+      bigip_gtm_global_settings_load_balancing:
+      args: "{{ crud_test_partial }}"
+      register: result
+
+    - name: Assert Update some of the settings - Idempotent check
+      assert:
+        that:
+          - result is success
+          - result is not changed
+
+    - name: Update a setting with a value that is not supported
+      bigip_gtm_global_settings_load_balancing:
+      args: "{{ crud_settings_invalid }}"
+      register: result
+      ignore_errors: yes
+
+    - name: Assert the unsupported value is refused
+      assert:
+        that:
+          - result is failed
+          - "'value of failure_rcode must be one of' in result.msg"
+
+    - name: Get the global load balancing settings after the refused update
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "{{ crud_settings_path }}"
+
+    - name: Assert the refused update did not change the settings
+      assert:
+        that:
+          - (rest_get.json | dict2items | selectattr('key', 'in', crud_settings_keys) | list | items2dict) == crud_test_partial_expected
+
+  always:
+    - name: Restore and verify settings and topology records
+      block:
+        - name: Restore the original global load balancing settings
+          uri:
+            url: "{{ rest_base_url }}{{ crud_settings_path }}"
+            method: PATCH
+            body_format: json
+            body: "{{ crud_restore }}"
+            headers:
+              X-F5-Auth-Token: "{{ rest_auth_token }}"
+            validate_certs: "{{ rest_verify_certs }}"
+            status_code: 200
+
+        - name: Get the global load balancing settings after the restore
+          include_tasks: rest-get.yaml
+          vars:
+            rest_path: "{{ crud_settings_path }}"
+
+        - name: Assert the original global load balancing settings are restored
+          assert:
+            that:
+              - (rest_get.json | dict2items | selectattr('key', 'in', crud_settings_keys) | list | items2dict) == crud_original
+            fail_msg: "The original settings were not restored: {{ crud_original }}"
+
+        - name: Get topology records after restoring the settings
+          include_tasks: rest-get.yaml
+          vars:
+            rest_path: /mgmt/tm/gtm/topology
+
+        - name: Verify the topology records are unchanged
+          assert:
+            that:
+              - (rest_get.json['items'] | default([]) | sort(attribute='name')) == (crud_original_records | sort(attribute='name'))
+            fail_msg: Topology records changed during the test; inspect the device before proceeding.
+      always:
+        - name: Log out of the REST token
+          uri:
+            url: "{{ rest_base_url }}/mgmt/shared/authz/tokens/{{ rest_auth_token }}"
+            method: DELETE
+            headers:
+              X-F5-Auth-Token: "{{ rest_auth_token }}"
+            validate_certs: "{{ rest_verify_certs }}"
+            status_code: [200, 404]
+          no_log: true

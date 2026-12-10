@@ -1,0 +1,102 @@
+---
+
+- name: Read provisioning information
+  bigip_device_info:
+    gather_subset:
+      - provision-info
+  register: topology_provision_info
+
+- name: Require GTM to be provisioned
+  assert:
+    that:
+      - topology_provision_info.provision_info | selectattr('name', 'equalto', 'gtm') | rejectattr('level', 'equalto', 'none') | list | length == 1
+    fail_msg: GTM must already be provisioned; this test does not change provisioning.
+
+- name: Check that the test datacenter does not exist
+  bigip_gtm_datacenter:
+    name: "{{ dc_name1 }}"
+    state: absent
+  check_mode: yes
+  register: preflight_datacenter
+
+- name: Check that the test pool does not exist
+  bigip_gtm_pool:
+    name: "{{ pool_name }}"
+    type: a
+    state: absent
+  check_mode: yes
+  register: preflight_pool
+
+- name: Check that the test region does not exist
+  bigip_gtm_topology_region:
+    name: foo_region
+    state: absent
+  check_mode: yes
+  register: preflight_region
+
+- name: Check that the test iApp service does not exist
+  bigip_iapp_service:
+    name: "{{ crud_service }}"
+    template: "{{ crud_template }}"
+    state: absent
+  check_mode: yes
+  register: preflight_service
+
+- name: Check that the test iApp template does not exist
+  bigip_iapp_template:
+    name: "{{ crud_template }}"
+    state: absent
+  check_mode: yes
+  register: preflight_template
+
+- name: Refuse to overwrite existing test objects
+  assert:
+    that:
+      - preflight_datacenter is not changed
+      - preflight_pool is not changed
+      - preflight_region is not changed
+      - preflight_service is not changed
+      - preflight_template is not changed
+    fail_msg: A test object already exists; use different test names or another device.
+
+- name: Log in for topology record preflight
+  uri:
+    url: "https://{{ rest_server | default(ansible_host) }}:{{ rest_port | default(bigip_port | default(443)) }}/mgmt/shared/authn/login"
+    method: POST
+    body_format: json
+    body:
+      username: "{{ rest_user | default(bigip_username) }}"
+      password: "{{ rest_password | default(bigip_password) }}"
+      loginProviderName: tmos
+    validate_certs: "{{ rest_validate_certs | default(validate_certs | default(false)) | bool }}"
+    status_code: 200
+  register: preflight_login
+  no_log: true
+
+- name: Check topology records before any configuration changes
+  block:
+    - name: Read existing topology records
+      uri:
+        url: "https://{{ rest_server | default(ansible_host) }}:{{ rest_port | default(bigip_port | default(443)) }}/mgmt/tm/gtm/topology"
+        headers:
+          X-F5-Auth-Token: "{{ preflight_login.json.token.token }}"
+        validate_certs: "{{ rest_validate_certs | default(validate_certs | default(false)) | bool }}"
+        status_code: 200
+      register: preflight_records
+
+    - name: Refuse to change existing topology records
+      assert:
+        that:
+          - preflight_records.json['items'] | default([]) | length == 0
+          - preflight_records.json.nextLink is not defined
+        fail_msg: Existing topology records may be reordered by this test; use a device without topology records.
+  always:
+    - name: Log out of the topology preflight token
+      uri:
+        url: "https://{{ rest_server | default(ansible_host) }}:{{ rest_port | default(bigip_port | default(443)) }}/mgmt/shared/authz/tokens/{{ preflight_login.json.token.token }}"
+        method: DELETE
+        headers:
+          X-F5-Auth-Token: "{{ preflight_login.json.token.token }}"
+        validate_certs: "{{ rest_validate_certs | default(validate_certs | default(false)) | bool }}"
+        status_code: [200, 404]
+      no_log: true

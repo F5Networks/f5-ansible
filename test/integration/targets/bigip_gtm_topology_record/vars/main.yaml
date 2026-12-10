@@ -1,0 +1,73 @@
+---
+
+crud_template: topology_templ
+crud_service: topology_service
+crud_service_path: /Common/topology_service.app/topology_service
+
+crud_record_1_path: /mgmt/tm/gtm/topology/ldns%3A%20country%20US%20server%3A%20country%20CA
+crud_record_2_path: /mgmt/tm/gtm/topology/ldns%3A%20country%20DE%20server%3A%20country%20FR
+crud_settings_path: /mgmt/tm/gtm/global-settings/load-balancing
+
+crud_record_1_full:
+  source:
+    country: US
+  destination:
+    country: CA
+  weight: 30
+  description: US to Canada
+  order: 1
+  app_service: "{{ crud_service_path }}"
+
+crud_record_2_full:
+  source:
+    country: DE
+  destination:
+    country: FR
+  weight: 10
+
+crud_record_2_moved:
+  source:
+    country: DE
+  destination:
+    country: FR
+  weight: 10
+  order: 1
+
+crud_record_1_updated:
+  source:
+    country: US
+  destination:
+    country: CA
+  weight: 40
+  description: Updated description
+  order: 2
+  app_service: "{{ crud_service_path }}"
+
+crud_record_1_reorder:
+  source:
+    country: US
+  destination:
+    country: CA
+  order: 2
+
+crud_record_1_clear:
+  source:
+    country: US
+  destination:
+    country: CA
+  description: none
+  app_service: none
+
+crud_record_1_absent:
+  source:
+    country: US
+  destination:
+    country: CA
+  state: absent
+
+crud_record_2_absent:
+  source:
+    country: DE
+  destination:
+    country: FR
+  state: absent

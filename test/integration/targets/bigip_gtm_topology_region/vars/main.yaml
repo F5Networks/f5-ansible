@@ -1,0 +1,39 @@
+---
+
+crud_template: topology_region_templ
+crud_service: topology_region_service
+crud_service_path: /Common/topology_region_service.app/topology_region_service
+
+crud_region_path: /mgmt/tm/gtm/region/~Common~crud_region
+
+crud_region_full:
+  name: crud_region
+  description: Customers in North America
+  app_service: "{{ crud_service_path }}"
+  region_members:
+    - country: US
+    - continent: Europe
+    - subnet: 10.1.1.0/24
+    - country: CA
+      negate: true
+
+crud_region_updated:
+  name: crud_region
+  description: Updated description
+  app_service: "{{ crud_service_path }}"
+  region_members:
+    - continent: Asia
+    - subnet: 10.2.2.0/24
+
+crud_region_description:
+  name: crud_region
+  description: Only the description changes
+
+crud_region_clear:
+  name: crud_region
+  description: none
+  app_service: none
+
+crud_region_absent:
+  name: crud_region
+  state: absent

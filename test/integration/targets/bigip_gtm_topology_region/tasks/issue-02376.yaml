@@ -19,6 +19,7 @@
         negate: true
       - state: US/Oregon
     state: present
+  register: result
 
 - name: Issue 02376 - Assert Create topology region with spaces in states
   assert:
@@ -45,6 +46,7 @@
         negate: true
       - state: US/Oregon
     state: present
+  register: result
 
 - name: Issue 02376 - Assert Create topology region with spaces in states - Idempotent check
   assert:

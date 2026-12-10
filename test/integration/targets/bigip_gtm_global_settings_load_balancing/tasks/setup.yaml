@@ -1,0 +1,13 @@
+---
+
+- name: Read provisioning information
+  bigip_device_info:
+    gather_subset:
+      - provision-info
+  register: topology_provision_info
+
+- name: Require GTM to be provisioned
+  assert:
+    that:
+      - topology_provision_info.provision_info | selectattr('name', 'equalto', 'gtm') | rejectattr('level', 'equalto', 'none') | list | length == 1
+    fail_msg: GTM must already be provisioned; this test does not change provisioning.

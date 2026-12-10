@@ -7,6 +7,11 @@
 #
 # This module will run tests against a BIG-IP host to verify that the
 # bigip_gtm_topology_region module behaves as expected.
+# GTM must already be provisioned. The test refuses to overwrite existing test
+# objects and does not change provisioning.
+# Test objects are created in the Common partition.
+# Use a non-production device without concurrent configuration changes. An interrupted
+# run or lost connection can prevent cleanup.
 #
 # Usage:
 #
