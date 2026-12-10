@@ -9,3 +9,14 @@
   bigip_command:
     commands:
       - delete ltm dns tsig-key key1
+
+- name: Delete iApp service from iApp template
+  bigip_iapp_service:
+    name: dns_express_service
+    template: dns_express_templ
+    state: absent
+
+- name: Delete iApp template
+  bigip_iapp_template:
+    name: dns_express_templ
+    state: absent

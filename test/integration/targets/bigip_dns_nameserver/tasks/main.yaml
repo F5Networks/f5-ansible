@@ -174,6 +174,199 @@
       - result is success
       - result is not changed
 
+- name: Create a nameserver with a description
+  bigip_dns_nameserver:
+    name: server3
+    description: primary
+  register: result
+
+- name: Assert Create a nameserver with a description
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.description == 'primary'
+
+- name: Create a nameserver with a description - Idempotent check
+  bigip_dns_nameserver:
+    name: server3
+    description: primary
+  register: result
+
+- name: Assert Create a nameserver with a description - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Read back nameserver with a description from the device
+  bigip_command:
+    commands:
+      - list ltm dns nameserver server3 all-properties
+  register: device
+
+- name: Assert nameserver with a description on the device
+  assert:
+    that:
+      - "'description primary' in device.stdout[0]"
+
+- name: Remove nameserver with a description
+  bigip_dns_nameserver:
+    name: server3
+    state: absent
+
+- name: Change description
+  bigip_dns_nameserver:
+    name: server1
+    description: secondary
+  register: result
+
+- name: Assert Change description
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.description == 'secondary'
+
+- name: Change description - Idempotent check
+  bigip_dns_nameserver:
+    name: server1
+    description: secondary
+  register: result
+
+- name: Assert Change description - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Remove description
+  bigip_dns_nameserver:
+    name: server1
+    description: none
+  register: result
+
+- name: Assert Remove description
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Remove description - Idempotent check
+  bigip_dns_nameserver:
+    name: server1
+    description: none
+  register: result
+
+- name: Assert Remove description - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Remove description - empty - Idempotent check
+  bigip_dns_nameserver:
+    name: server1
+    description: ''
+  register: result
+
+- name: Assert Remove description - empty - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Create a nameserver with an application service
+  bigip_dns_nameserver:
+    name: server4
+    app_service: /Common/dns_express_service.app/dns_express_service
+  register: result
+
+- name: Assert Create a nameserver with an application service
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.app_service == '/Common/dns_express_service.app/dns_express_service'
+
+- name: Create a nameserver with an application service - Idempotent check
+  bigip_dns_nameserver:
+    name: server4
+    app_service: /Common/dns_express_service.app/dns_express_service
+  register: result
+
+- name: Assert Create a nameserver with an application service - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Remove nameserver with an application service
+  bigip_dns_nameserver:
+    name: server4
+    state: absent
+
+- name: Change app_service
+  bigip_dns_nameserver:
+    name: server1
+    app_service: /Common/dns_express_service.app/dns_express_service
+  register: result
+
+- name: Assert Change app_service
+  assert:
+    that:
+      - result is success
+      - result is changed
+      - result.app_service == '/Common/dns_express_service.app/dns_express_service'
+
+- name: Change app_service - Idempotent check
+  bigip_dns_nameserver:
+    name: server1
+    app_service: /Common/dns_express_service.app/dns_express_service
+  register: result
+
+- name: Assert Change app_service - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Remove app_service
+  bigip_dns_nameserver:
+    name: server1
+    app_service: none
+  register: result
+
+- name: Assert Remove app_service
+  assert:
+    that:
+      - result is success
+      - result is changed
+
+- name: Remove app_service - Idempotent check
+  bigip_dns_nameserver:
+    name: server1
+    app_service: none
+  register: result
+
+- name: Assert Remove app_service - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
+- name: Remove app_service - empty - Idempotent check
+  bigip_dns_nameserver:
+    name: server1
+    app_service: ''
+  register: result
+
+- name: Assert Remove app_service - empty - Idempotent check
+  assert:
+    that:
+      - result is success
+      - result is not changed
+
 - name: Remove nameserver
   bigip_dns_nameserver:
     name: server1
