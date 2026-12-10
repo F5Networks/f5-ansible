@@ -17,13 +17,15 @@ from ansible_collections.f5networks.f5_modules.plugins.module_utils.common impor
     AnsibleF5Parameters, F5ModuleError
 )
 from ansible_collections.f5networks.f5_modules.plugins.module_utils.dns_cache import (
-    DnsCacheApiParameters, DnsCacheDifference, DnsCacheModuleParameters, DnsCacheUsableChanges,
-    api_forward_zones, api_local_zones, api_response_policy_zones, api_string_list,
-    clearable_string, compare_zones, format_nameserver, is_clear, module_forward_zones,
-    module_local_zones, module_response_policy_zones, module_string_list, squash,
-    usable_forward_zones, usable_local_zones, usable_response_policy_zones,
+    DnsCacheApiParameters, DnsCacheDifference, DnsCacheManager, DnsCacheModuleParameters,
+    DnsCacheUsableChanges, api_forward_zones, api_local_zones, api_response_policy_zones,
+    api_string_list, clearable_string, compare_zones, format_nameserver, is_clear,
+    local_zones_tmsh_command, module_forward_zones, module_local_zones,
+    module_response_policy_zones, module_string_list, squash, usable_forward_zones,
+    usable_local_zones, usable_response_policy_zones, _assert_safe_for_tmsh_shell_command,
     _same_forward_zone, _same_local_zone, _same_response_policy_zone, _zone_key
 )
+from ansible_collections.f5networks.f5_modules.tests.unit.compat.mock import Mock
 
 
 class ModuleParams(DnsCacheModuleParameters, AnsibleF5Parameters):
@@ -36,6 +38,14 @@ class ApiParams(DnsCacheApiParameters, AnsibleF5Parameters):
 
 class UsableParams(DnsCacheUsableChanges, AnsibleF5Parameters):
     api_map = {}
+
+
+class ManagerUsableParams(DnsCacheUsableChanges, AnsibleF5Parameters):
+    # Minimal stand-in for a real module's UsableChanges class, with just enough
+    # api_attributes/api_map to exercise DnsCacheManager.create_on_device() and
+    # update_on_device() directly, without depending on any specific module.
+    api_map = {'localZones': 'local_zones'}
+    api_attributes = ['description', 'localZones']
 
 
 class TestSimpleHelpers:
@@ -185,6 +195,166 @@ class TestLocalZones:
             dict(tmName='a.example.com', type='static'),
             dict(tmName='b.example.com'),
         ]
+
+
+class TestTmshShellGuard:
+    @pytest.mark.parametrize('bad_char', ['"', '\\', '`', '$', ';', '\n', '\r'])
+    def test_rejects_forbidden_characters(self, bad_char):
+        with pytest.raises(F5ModuleError, match='not allowed'):
+            _assert_safe_for_tmsh_shell_command('a{0}b'.format(bad_char), 'local zone name')
+
+    def test_allows_normal_values(self):
+        # Should not raise.
+        _assert_safe_for_tmsh_shell_command('a.example.com', 'local zone name')
+
+
+class TestLocalZonesTmshCommand:
+    def test_builds_command_with_type_only(self):
+        command = local_zones_tmsh_command('resolver', 'full', 'Common', [
+            dict(name='a.example.com', type='static'),
+        ])
+        assert command == (
+            'tmsh modify ltm dns cache resolver /Common/full local-zones '
+            '{ { name a.example.com type static } }'
+        )
+
+    def test_builds_command_with_multiple_zones_and_no_type(self):
+        command = local_zones_tmsh_command('transparent', 'full', 'Common', [
+            dict(name='a.example.com'),
+            dict(name='b.example.com', type='deny'),
+        ])
+        assert command == (
+            'tmsh modify ltm dns cache transparent /Common/full local-zones '
+            '{ { name a.example.com } { name b.example.com type deny } }'
+        )
+
+    def test_builds_command_with_records(self):
+        command = local_zones_tmsh_command('validating-resolver', 'full', 'Common', [
+            dict(name='a.example.com', type='static', records=['a.example.com. 60 IN A 1.1.1.1']),
+        ])
+        assert command == (
+            'tmsh modify ltm dns cache validating-resolver /Common/full local-zones '
+            '{ { name a.example.com type static records add { \\"a.example.com. 60 IN A 1.1.1.1\\" } } }'
+        )
+
+    def test_rejects_unsafe_resource_name(self):
+        with pytest.raises(F5ModuleError, match='not allowed'):
+            local_zones_tmsh_command('resolver', 'full"; rm -rf /', 'Common', [dict(name='a.example.com')])
+
+    def test_rejects_unsafe_zone_name(self):
+        with pytest.raises(F5ModuleError, match='not allowed'):
+            local_zones_tmsh_command('resolver', 'full', 'Common', [dict(name='a`b`.example.com')])
+
+    def test_rejects_unsafe_record(self):
+        with pytest.raises(F5ModuleError, match='not allowed'):
+            local_zones_tmsh_command('resolver', 'full', 'Common', [
+                dict(name='a.example.com', records=['$(whoami)']),
+            ])
+
+
+class FakeManagerResponse(object):
+    def __init__(self, status=200, body=None):
+        self.status = status
+        self.content = body
+        self._body = body or {}
+
+    def json(self):
+        return self._body
+
+
+class ConcreteManager(DnsCacheManager):
+    endpoint = 'resolver'
+    module_parameters = ModuleParams
+    api_parameters = ApiParams
+    usable_changes = ManagerUsableParams
+
+
+class TestDnsCacheManagerLocalZonesTmsh:
+    def manager(self):
+        module = Mock(params=dict(provider=dict(server='localhost', server_port=443)), check_mode=False)
+        mm = ConcreteManager(module=module)
+        mm.want = ModuleParams(params=dict(name='full', partition='Common'))
+        mm.client = Mock(provider=dict(server='localhost', server_port=443))
+        return mm
+
+    def test_extract_local_zones_for_tmsh_returns_none_when_absent(self):
+        mm = self.manager()
+        params = dict(description='x')
+        assert mm._extract_local_zones_for_tmsh(params) is None
+        assert params == dict(description='x')
+
+    def test_extract_local_zones_for_tmsh_returns_none_when_empty_list(self):
+        mm = self.manager()
+        params = dict(localZones=[])
+        assert mm._extract_local_zones_for_tmsh(params) is None
+        assert params == dict(localZones=[])
+
+    def test_extract_local_zones_for_tmsh_pulls_zones_out_of_params(self):
+        mm = self.manager()
+        params = dict(description='x', localZones=[dict(tmName='a.example.com', type='static')])
+        zones = mm._extract_local_zones_for_tmsh(params)
+        assert zones == [dict(name='a.example.com', type='static', records=[])]
+        assert params == dict(description='x')
+
+    def test_set_local_zones_via_tmsh_posts_to_util_bash(self):
+        mm = self.manager()
+        mm.client.api.post = Mock(return_value=FakeManagerResponse(status=200, body={'commandResult': ''}))
+        mm._set_local_zones_via_tmsh([dict(name='a.example.com', type='static')])
+        uri, kwargs = mm.client.api.post.call_args
+        assert uri[0] == 'https://localhost:443/mgmt/tm/util/bash'
+        assert 'local-zones' in kwargs['json']['utilCmdArgs']
+
+    def test_set_local_zones_via_tmsh_raises_on_syntax_error(self):
+        mm = self.manager()
+        mm.client.api.post = Mock(
+            return_value=FakeManagerResponse(status=200, body={'commandResult': 'Syntax Error: bad'})
+        )
+        with pytest.raises(F5ModuleError, match='Syntax Error'):
+            mm._set_local_zones_via_tmsh([dict(name='a.example.com')])
+
+    def test_create_on_device_without_local_zones_posts_once(self):
+        mm = self.manager()
+        mm.changes = ManagerUsableParams(params=dict(description='x'))
+        mm.client.api.post = Mock(return_value=FakeManagerResponse(status=200, body={}))
+        assert mm.create_on_device() is True
+        assert mm.client.api.post.call_count == 1
+        assert mm.client.api.post.call_args[1]['json'] == dict(description='x', name='full', partition='Common')
+
+    def test_create_on_device_with_local_zones_uses_tmsh_ordering(self):
+        mm = self.manager()
+        mm.changes = ManagerUsableParams(params=dict(
+            description='x', local_zones=[dict(name='a.example.com', type='static')],
+        ))
+        mm.client.api.post = Mock(side_effect=[
+            FakeManagerResponse(status=200, body={}),
+            FakeManagerResponse(status=200, body={'commandResult': ''}),
+        ])
+        mm.client.api.patch = Mock(return_value=FakeManagerResponse(status=200, body={}))
+        assert mm.create_on_device() is True
+        # First call creates the minimal resource, second writes local zones via tmsh.
+        assert mm.client.api.post.call_args_list[0][1]['json'] == dict(name='full', partition='Common')
+        assert mm.client.api.post.call_args_list[1][0][0] == 'https://localhost:443/mgmt/tm/util/bash'
+        assert mm.client.api.patch.call_args[1]['json'] == dict(description='x')
+
+    def test_update_on_device_with_local_zones_uses_tmsh_ordering(self):
+        mm = self.manager()
+        mm.changes = ManagerUsableParams(params=dict(
+            description='x', local_zones=[dict(name='a.example.com', type='static')],
+        ))
+        mm.client.api.patch = Mock(return_value=FakeManagerResponse(status=200, body={}))
+        mm.client.api.post = Mock(return_value=FakeManagerResponse(status=200, body={'commandResult': ''}))
+        assert mm.update_on_device() is True
+        # PATCH (response policy zones / other properties) happens before tmsh local zones.
+        assert mm.client.api.patch.call_args[1]['json'] == dict(description='x')
+        assert mm.client.api.post.call_args[0][0] == 'https://localhost:443/mgmt/tm/util/bash'
+
+    def test_update_on_device_without_local_zones_skips_tmsh(self):
+        mm = self.manager()
+        mm.changes = ManagerUsableParams(params=dict(description='x'))
+        mm.client.api.patch = Mock(return_value=FakeManagerResponse(status=200, body={}))
+        mm.client.api.post = Mock()
+        assert mm.update_on_device() is True
+        mm.client.api.post.assert_not_called()
 
 
 class TestResponsePolicyZones:

@@ -258,6 +258,35 @@ class TestAllProperties(unittest.TestCase):
         assert spec['partition']['default'] == 'Common'
 
 
+class TestAppServiceQualification(unittest.TestCase):
+    # The device always returns app_service fully qualified (for example
+    # /Common/foo.app/foo), regardless of how it was set. Without qualifying
+    # the module value the same way, the module never compares equal to the
+    # device's value and reports a change on every run. Confirmed against a
+    # live BIG-IP 17.5.1 device.
+    def test_module_value_is_qualified_even_when_not_fully_qualified(self):
+        p = ModuleParameters(params=dict(name='foo', app_service='foo.app/foo'))
+        assert p.app_service == '/Common/foo.app/foo'
+
+    def test_module_value_in_another_partition_is_qualified(self):
+        p = ModuleParameters(params=dict(name='foo', partition='Foo', app_service='svc.app/svc'))
+        assert p.app_service == '/Foo/svc.app/svc'
+
+    def test_module_value_already_fully_qualified_is_unchanged(self):
+        p = ModuleParameters(params=dict(name='foo', app_service='/Common/foo.app/foo'))
+        assert p.app_service == '/Common/foo.app/foo'
+
+    def test_module_value_matches_device_value_for_idempotency(self):
+        want = ModuleParameters(params=dict(name='foo', app_service='foo.app/foo'))
+        have = ApiParameters(params=dict(appService='/Common/foo.app/foo'))
+        assert want.app_service == have.app_service
+
+    def test_module_clear_values_are_unaffected(self):
+        assert ModuleParameters(params=dict(name='foo', app_service='none')).app_service == ''
+        assert ModuleParameters(params=dict(name='foo', app_service='')).app_service == ''
+        assert ModuleParameters(params=dict(name='foo')).app_service is None
+
+
 class TestResolverManager(unittest.TestCase):
     def setUp(self):
         self.spec = ArgumentSpec()
@@ -292,17 +321,27 @@ class TestResolverManager(unittest.TestCase):
         return mm.client.api.patch.call_args[1]['json']
 
     def test_create_sends_every_property(self):
+        # FULL_ARGS includes a populated local_zones, so create_on_device() takes the
+        # tmsh path: minimal POST, then tmsh for local_zones, then PATCH for everything
+        # else (see create_on_device() ordering note in dns_cache.py).
         mm = self.manager(**FULL_ARGS)
         mm.exists = Mock(return_value=False)
-        mm.client.api.post = Mock(return_value=FakeResponse(status=200, body={}))
+        mm.client.api.post = Mock(side_effect=[
+            FakeResponse(status=200, body={}),
+            FakeResponse(status=200, body={'commandResult': ''}),
+        ])
+        mm.client.api.patch = Mock(return_value=FakeResponse(status=200, body={}))
 
         results = mm.exec_module()
 
         assert results['changed'] is True
-        assert mm.client.api.post.call_args[0][0] == URI
+        assert mm.client.api.post.call_args_list[0][0][0] == URI
+        assert mm.client.api.post.call_args_list[0][1]['json'] == dict(name='full', partition='Common')
+        assert mm.client.api.post.call_args_list[1][0][0] == 'https://localhost:443/mgmt/tm/util/bash'
+        assert mm.client.api.patch.call_args[0][0] == URI + '~Common~full'
         expected = dict(FULL_PAYLOAD)
-        expected.update(name='full', partition='Common')
-        assert mm.client.api.post.call_args[1]['json'] == expected
+        del expected['localZones']
+        assert mm.client.api.patch.call_args[1]['json'] == expected
         assert results['answer_default_zones'] == 'yes'
         assert results['use_ipv6'] == 'no'
         assert results['msg_cache_size'] == 2097152
@@ -356,6 +395,17 @@ class TestResolverManager(unittest.TestCase):
         assert mm.exec_module()['changed'] is False
         mm.client.api.patch.assert_not_called()
 
+    def test_idempotent_when_app_service_is_not_fully_qualified(self):
+        # The device always returns app_service fully qualified, so a module value
+        # that is not already fully qualified must still compare equal to it.
+        args = dict(FULL_ARGS)
+        args['app_service'] = 'foo.app/foo'
+        mm = self.manager(**args)
+        self.existing(mm)
+
+        assert mm.exec_module()['changed'] is False
+        mm.client.api.patch.assert_not_called()
+
     def test_idempotent_for_a_default_cache_with_forward_zones(self):
         mm = self.manager(forward_zones=[
             dict(name='foo1', nameservers=[dict(address='2.2.2.2'), dict(address='1.1.1.1', port=53)]),
@@ -396,6 +446,9 @@ class TestResolverManager(unittest.TestCase):
         )
 
     def test_update_zones_and_lists(self):
+        # Populated local_zones takes the tmsh path on update too: PATCH for
+        # everything else first, then tmsh for local_zones (see update_on_device()
+        # ordering note in dns_cache.py).
         mm = self.manager(
             forward_zones=[dict(name='other.example.com', nameservers=[dict(address='9.9.9.9')])],
             local_zones=[dict(name='internal.example.net', type='deny')],
@@ -403,15 +456,24 @@ class TestResolverManager(unittest.TestCase):
             root_hints=['198.41.0.4'],
         )
         self.existing(mm)
+        mm.client.api.post = Mock(return_value=FakeResponse(status=200, body={'commandResult': ''}))
 
-        mm.exec_module()
+        results = mm.exec_module()
 
         assert self.patched(mm) == dict(
             forwardZones=[dict(name='other.example.com', nameservers=[dict(name='9.9.9.9:53')])],
-            localZones=[dict(tmName='internal.example.net', type='deny')],
             responsePolicyZones=[dict(name='/Common/blocklist_rpz', action='walled-garden', walledGarden='lz', logsAndStatsOnly='no')],
             rootHints=['198.41.0.4'],
         )
+        assert mm.client.api.post.call_args[0][0] == 'https://localhost:443/mgmt/tm/util/bash'
+        command = mm.client.api.post.call_args[1]['json']['utilCmdArgs']
+        assert 'local-zones { { name internal.example.net type deny } }' in command
+        # The returned values use the friendly (snake_case) shape documented in RETURN,
+        # not the device's internal wire format (for example walledGarden).
+        assert results['response_policy_zones'] == [
+            dict(name='/Common/blocklist_rpz', action='walled-garden', walled_garden='lz', logs_and_stats_only='no'),
+        ]
+        assert results['local_zones'] == [dict(name='internal.example.net', type='deny')]
 
     def test_clear_everything_that_can_be_cleared(self):
         mm = self.manager(

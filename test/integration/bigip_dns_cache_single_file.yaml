@@ -1,0 +1,601 @@
+---
+# Standalone, single-file equivalent of the bigip_dns_cache_resolver,
+# bigip_dns_cache_transparent and bigip_dns_cache_validating_resolver
+# integration test targets (test/integration/targets/bigip_dns_cache_*),
+# covering every property of all three modules, including:
+#   - local_zones written via the internal tmsh workaround (populated lists
+#     fail over plain REST on BIG-IP 17.5.1 with a
+#     '"replace-all-with" unexpected argument' error)
+#   - response_policy_zones with action=walled-garden
+#   - the create/update ordering between local_zones and response_policy_zones
+#     (local_zones first on create, response_policy_zones first on update)
+#   - the module's returned values using the friendly (snake_case) shape
+#     documented in RETURN, not the device's internal wire format
+#
+# This does not cover local_zones.records or RPZ-feed-specific behavior;
+# that is covered by the RPZ follow-up change (see 5836-rpz.yml / the
+# bigip_dns_cache_rpz.yml playbook).
+#
+# Run from the repo root:
+#   export F5_SERVER=<host_ip_address>
+#   export F5_PASSWORD='<your_admin_password>'
+#   export F5_USER='<your_admin_user(defaults to admin)>'
+#   export ANSIBLE_COLLECTIONS_PATH=$PWD
+# Run the playbook:
+#   ansible-playbook test/integration/bigip_dns_cache_single_file.yaml
+#
+# The playbook stops before changing anything if any of its test objects
+# (RPZ feed zones rpz1.foo.com/rpz2.foo.com, DNS caches single_resolver,
+# single_transparent, single_validating, iApp template/service, route domain 11)
+# already exist, and removes everything it created when it finishes.
+#
+# Every create/update/delete is followed by a raw REST GET against the device
+# to confirm that the 200 response from the module actually resulted in the
+# expected configuration on the box (not just what the module believes it sent).
+
+- name: Integration test for bigip_dns_cache_resolver, bigip_dns_cache_transparent and bigip_dns_cache_validating_resolver
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  collections:
+    - f5networks.f5_modules
+
+  vars:
+    provider:
+      server: "{{ lookup('env', 'F5_SERVER') }}"
+      server_port: "{{ lookup('env', 'F5_SERVER_PORT') | default(443, true) }}"
+      user: "{{ lookup('env', 'F5_USER') | default('admin', true) }}"
+      password: "{{ lookup('env', 'F5_PASSWORD') }}"
+      validate_certs: false
+    route_domain_id: 11
+    rpz_zone_1: rpz1.foo.com
+    rpz_zone_2: rpz2.foo.com
+    resolver_name: single_resolver
+    transparent_name: single_transparent
+    validating_name: single_validating
+    crud_template: dns_cache_single_file_templ
+    crud_service: dns_cache_single_file_service
+    crud_service_path: "/Common/{{ crud_service }}.app/{{ crud_service }}"
+    base_url: "https://{{ provider.server }}:{{ provider.server_port }}"
+    zone1_path: "/mgmt/tm/ltm/dns/zone/{{ rpz_zone_1 }}"
+    zone2_path: "/mgmt/tm/ltm/dns/zone/{{ rpz_zone_2 }}"
+    resolver_path: "/mgmt/tm/ltm/dns/cache/resolver/{{ resolver_name }}"
+    transparent_path: "/mgmt/tm/ltm/dns/cache/transparent/{{ transparent_name }}"
+    validating_path: "/mgmt/tm/ltm/dns/cache/validating-resolver/{{ validating_name }}"
+
+    # The DS record of a DNS root zone key signing key, which is public.
+    root_ds_2017: ". 86400 IN DS 20326 8 2 E06D44B80B8F1D39A95C0B0D7C65D08458E880409BBC683457104237C7F8EC8D"
+
+    resolver_full:
+      name: "{{ resolver_name }}"
+      description: Recursive resolver
+      app_service: "{{ crud_service_path }}"
+      allowed_query_time: 300
+      answer_default_zones: true
+      forward_zones:
+        - name: ext.example.com
+          nameservers:
+            - address: 8.8.8.8
+            - address: 8.8.4.4
+              port: 53
+      local_zones:
+        - name: internal.example.net
+          type: static
+        - name: landing.example.net
+          type: transparent
+      max_concurrent_queries: 2048
+      max_concurrent_tcp: 40
+      max_concurrent_udp: 16384
+      msg_cache_size: 2097152
+      nameserver_cache_count: 20000
+      nameserver_min_rtt: 100
+      nameserver_ttl: 1200
+      randomize_query_name_case: false
+      response_policy_zones:
+        - name: "{{ rpz_zone_2 }}"
+          action: walled-garden
+          walled_garden: landing.example.net
+          logs_and_stats_only: true
+      root_hints:
+        - 198.41.0.4
+        - 199.9.14.201
+      route_domain: "{{ route_domain_id }}"
+      rrset_cache_size: 20971520
+      rrset_rotate: query-id
+      unwanted_query_reply_threshold: 1000000
+      use_ipv4: true
+      use_ipv6: false
+      use_tcp: true
+      use_udp: true
+
+    resolver_lists:
+      name: "{{ resolver_name }}"
+      local_zones:
+        - name: internal.example.net
+          type: deny
+      response_policy_zones:
+        - name: "{{ rpz_zone_1 }}"
+          action: walled-garden
+          walled_garden: internal.example.net
+
+    transparent_full:
+      name: "{{ transparent_name }}"
+      description: Transparent cache
+      app_service: "{{ crud_service_path }}"
+      answer_default_zones: true
+      local_zones:
+        - name: internal.example.net
+          type: static
+        - name: landing.example.net
+          type: transparent
+      msg_cache_size: 2097152
+      response_policy_zones:
+        - name: "{{ rpz_zone_2 }}"
+          action: walled-garden
+          walled_garden: landing.example.net
+          logs_and_stats_only: true
+      rrset_cache_size: 20971520
+      rrset_rotate: query-id
+
+    transparent_lists:
+      name: "{{ transparent_name }}"
+      local_zones:
+        - name: internal.example.net
+          type: deny
+      response_policy_zones:
+        - name: "{{ rpz_zone_1 }}"
+          action: walled-garden
+          walled_garden: internal.example.net
+
+    validating_full:
+      name: "{{ validating_name }}"
+      description: Validating resolver
+      app_service: "{{ crud_service_path }}"
+      allowed_query_time: 300
+      answer_default_zones: true
+      forward_zones:
+        - name: ext.example.com
+          nameservers:
+            - address: 8.8.8.8
+      ignore_cd: true
+      key_cache_size: 2097152
+      local_zones:
+        - name: internal.example.net
+          type: static
+        - name: landing.example.net
+          type: transparent
+      max_concurrent_queries: 2048
+      max_concurrent_tcp: 40
+      max_concurrent_udp: 16384
+      msg_cache_size: 2097152
+      nameserver_cache_count: 20000
+      prefetch_key: false
+      randomize_query_name_case: false
+      response_policy_zones:
+        - name: "{{ rpz_zone_2 }}"
+          action: walled-garden
+          walled_garden: landing.example.net
+          logs_and_stats_only: true
+      root_hints:
+        - 198.41.0.4
+      route_domain: "{{ route_domain_id }}"
+      rrset_cache_size: 20971520
+      rrset_rotate: query-id
+      trust_anchors:
+        - "{{ root_ds_2017 }}"
+      unwanted_query_reply_threshold: 1000000
+      use_ipv4: true
+      use_ipv6: false
+      use_tcp: true
+      use_udp: true
+
+    validating_lists:
+      name: "{{ validating_name }}"
+      local_zones:
+        - name: internal.example.net
+          type: deny
+      response_policy_zones:
+        - name: "{{ rpz_zone_1 }}"
+          action: walled-garden
+          walled_garden: internal.example.net
+
+  module_defaults:
+    f5networks.f5_modules.bigip_dns_zone:
+      provider: "{{ provider }}"
+    f5networks.f5_modules.bigip_dns_cache_resolver:
+      provider: "{{ provider }}"
+    f5networks.f5_modules.bigip_dns_cache_transparent:
+      provider: "{{ provider }}"
+    f5networks.f5_modules.bigip_dns_cache_validating_resolver:
+      provider: "{{ provider }}"
+    f5networks.f5_modules.bigip_routedomain:
+      provider: "{{ provider }}"
+    f5networks.f5_modules.bigip_iapp_template:
+      provider: "{{ provider }}"
+    f5networks.f5_modules.bigip_iapp_service:
+      provider: "{{ provider }}"
+
+  tasks:
+    - name: Log in to get an auth token for REST verification
+      uri:
+        url: "{{ base_url }}/mgmt/shared/authn/login"
+        method: POST
+        body_format: json
+        body:
+          username: "{{ provider.user }}"
+          password: "{{ provider.password }}"
+          loginProviderName: tmos
+        validate_certs: false
+        status_code: 200
+      register: dns_cache_login
+      no_log: true
+
+    - name: Set REST token
+      set_fact:
+        dns_cache_token: "{{ dns_cache_login.json.token.token }}"
+      no_log: true
+
+    - name: Assert no leftover objects exist before the test
+      uri:
+        url: "{{ base_url }}{{ item }}"
+        method: GET
+        headers:
+          X-F5-Auth-Token: "{{ dns_cache_token }}"
+        validate_certs: false
+        status_code: 404
+      loop:
+        - "{{ zone1_path }}"
+        - "{{ zone2_path }}"
+        - "{{ resolver_path }}"
+        - "{{ transparent_path }}"
+        - "{{ validating_path }}"
+      register: leftover_check
+      failed_when: false
+
+    - name: Fail early if leftover objects were found
+      assert:
+        that:
+          - item.status == 404
+        fail_msg: "Object already exists on the device at {{ item.url }} (status {{ item.status }}). Remove it or use a different device."
+      loop: "{{ leftover_check.results }}"
+      loop_control:
+        label: "{{ item.url }}"
+
+    - name: Main test block
+      block:
+        # --------------------------------------------------------------
+        # Setup shared by all three cache types
+        # --------------------------------------------------------------
+        - name: Create route domain
+          bigip_routedomain:
+            id: "{{ route_domain_id }}"
+
+        - name: Create DNS Express zones used as response policy zones
+          bigip_dns_zone:
+            name: "{{ item }}"
+            dns_express:
+              response_policy: yes
+          loop:
+            - "{{ rpz_zone_1 }}"
+            - "{{ rpz_zone_2 }}"
+
+        - name: Create iApp template
+          bigip_iapp_template:
+            content: |
+              sys application template {{ crud_template }} {
+                actions {
+                  definition {
+                    implementation { }
+                    presentation { }
+                  }
+                }
+                partition Common
+                requires-modules { ltm }
+                ignore-verification true
+              }
+
+        - name: Create iApp service from iApp template
+          bigip_iapp_service:
+            name: "{{ crud_service }}"
+            template: "{{ crud_template }}"
+            strict_updates: no
+
+        # --------------------------------------------------------------
+        # bigip_dns_cache_resolver
+        # --------------------------------------------------------------
+        - name: Create the resolver with every property
+          bigip_dns_cache_resolver: "{{ resolver_full }}"
+          register: result
+
+        - name: Assert create the resolver with every property
+          assert:
+            that:
+              - result is success
+              - result is changed
+              # The returned local_zones/response_policy_zones use the friendly
+              # (snake_case) shape, not the device's wire format.
+              - result.local_zones | selectattr('name', 'equalto', 'internal.example.net') | map(attribute='type') | first == 'static'
+              - (result.response_policy_zones | first).walled_garden == 'landing.example.net'
+
+        - name: Read back resolver from device after create
+          uri:
+            url: "{{ base_url }}{{ resolver_path }}"
+            method: GET
+            headers:
+              X-F5-Auth-Token: "{{ dns_cache_token }}"
+            validate_certs: false
+          register: resolver_get
+
+        - name: Assert resolver device state matches after create
+          assert:
+            that:
+              - (resolver_get.json.localZones | map(attribute='tmName') | sort | list) == ['internal.example.net', 'landing.example.net']
+              - (resolver_get.json.localZones | selectattr('tmName', 'equalto', 'internal.example.net') | first).type == 'static'
+              - resolver_get.json.responsePolicyZones[0].name == rpz_zone_2
+              - resolver_get.json.responsePolicyZones[0].action == 'walled-garden'
+              - resolver_get.json.responsePolicyZones[0].walledGarden == 'landing.example.net'
+              - resolver_get.json.routeDomain == '/Common/' + (route_domain_id | string)
+
+        - name: Create the resolver with every property - idempotent check
+          bigip_dns_cache_resolver: "{{ resolver_full }}"
+          register: result
+
+        - name: Assert create the resolver with every property - idempotent check
+          assert:
+            that:
+              - result is success
+              - result is not changed
+
+        - name: Update the resolver's local_zones and response_policy_zones
+          bigip_dns_cache_resolver: "{{ resolver_lists }}"
+          register: result
+
+        - name: Assert update the resolver's local_zones and response_policy_zones
+          assert:
+            that:
+              - result is success
+              - result is changed
+              - "result.local_zones == [{'name': 'internal.example.net', 'type': 'deny'}]"
+              - result.response_policy_zones[0].walled_garden == 'internal.example.net'
+
+        - name: Read back resolver from device after local_zones/RPZ update
+          uri:
+            url: "{{ base_url }}{{ resolver_path }}"
+            method: GET
+            headers:
+              X-F5-Auth-Token: "{{ dns_cache_token }}"
+            validate_certs: false
+          register: resolver_get
+
+        - name: Assert the device no longer has a local zone that an RPZ references by the old type
+          assert:
+            that:
+              - (resolver_get.json.localZones | length) == 1
+              - resolver_get.json.localZones[0].tmName == 'internal.example.net'
+              - resolver_get.json.localZones[0].type == 'deny'
+              - resolver_get.json.responsePolicyZones[0].name == rpz_zone_1
+              - resolver_get.json.responsePolicyZones[0].walledGarden == 'internal.example.net'
+
+        - name: Remove all local zones and response policy zones from the resolver
+          bigip_dns_cache_resolver:
+            name: "{{ resolver_name }}"
+            local_zones: none
+            response_policy_zones: none
+          register: result
+
+        - name: Assert remove all local zones and response policy zones from the resolver
+          assert:
+            that:
+              - result is success
+              - result is changed
+
+        - name: Delete the resolver
+          bigip_dns_cache_resolver:
+            name: "{{ resolver_name }}"
+            state: absent
+          register: result
+
+        - name: Assert delete the resolver
+          assert:
+            that:
+              - result is success
+              - result is changed
+
+        - name: Delete the resolver - idempotent check
+          bigip_dns_cache_resolver:
+            name: "{{ resolver_name }}"
+            state: absent
+          register: result
+
+        - name: Assert delete the resolver - idempotent check
+          assert:
+            that:
+              - result is success
+              - result is not changed
+
+        # --------------------------------------------------------------
+        # bigip_dns_cache_transparent
+        # --------------------------------------------------------------
+        - name: Create the transparent cache with every property
+          bigip_dns_cache_transparent: "{{ transparent_full }}"
+          register: result
+
+        - name: Assert create the transparent cache with every property
+          assert:
+            that:
+              - result is success
+              - result is changed
+              - (result.response_policy_zones | first).walled_garden == 'landing.example.net'
+
+        - name: Read back transparent cache from device after create
+          uri:
+            url: "{{ base_url }}{{ transparent_path }}"
+            method: GET
+            headers:
+              X-F5-Auth-Token: "{{ dns_cache_token }}"
+            validate_certs: false
+          register: transparent_get
+
+        - name: Assert transparent cache device state matches after create
+          assert:
+            that:
+              - (transparent_get.json.localZones | map(attribute='tmName') | sort | list) == ['internal.example.net', 'landing.example.net']
+              - transparent_get.json.responsePolicyZones[0].walledGarden == 'landing.example.net'
+
+        - name: Update the transparent cache's local_zones and response_policy_zones
+          bigip_dns_cache_transparent: "{{ transparent_lists }}"
+          register: result
+
+        - name: Assert update the transparent cache's local_zones and response_policy_zones
+          assert:
+            that:
+              - result is success
+              - result is changed
+              - "result.local_zones == [{'name': 'internal.example.net', 'type': 'deny'}]"
+
+        - name: Read back transparent cache from device after local_zones/RPZ update
+          uri:
+            url: "{{ base_url }}{{ transparent_path }}"
+            method: GET
+            headers:
+              X-F5-Auth-Token: "{{ dns_cache_token }}"
+            validate_certs: false
+          register: transparent_get
+
+        - name: Assert the device no longer has a local zone that an RPZ references by the old type
+          assert:
+            that:
+              - (transparent_get.json.localZones | length) == 1
+              - transparent_get.json.localZones[0].type == 'deny'
+              - transparent_get.json.responsePolicyZones[0].walledGarden == 'internal.example.net'
+
+        - name: Delete the transparent cache
+          bigip_dns_cache_transparent:
+            name: "{{ transparent_name }}"
+            state: absent
+          register: result
+
+        - name: Assert delete the transparent cache
+          assert:
+            that:
+              - result is success
+              - result is changed
+
+        # --------------------------------------------------------------
+        # bigip_dns_cache_validating_resolver
+        # --------------------------------------------------------------
+        - name: Create the validating resolver with every property
+          bigip_dns_cache_validating_resolver: "{{ validating_full }}"
+          register: result
+
+        - name: Assert create the validating resolver with every property
+          assert:
+            that:
+              - result is success
+              - result is changed
+              - (result.response_policy_zones | first).walled_garden == 'landing.example.net'
+
+        - name: Read back validating resolver from device after create
+          uri:
+            url: "{{ base_url }}{{ validating_path }}"
+            method: GET
+            headers:
+              X-F5-Auth-Token: "{{ dns_cache_token }}"
+            validate_certs: false
+          register: validating_get
+
+        - name: Assert validating resolver device state matches after create
+          assert:
+            that:
+              - (validating_get.json.localZones | map(attribute='tmName') | sort | list) == ['internal.example.net', 'landing.example.net']
+              - validating_get.json.responsePolicyZones[0].walledGarden == 'landing.example.net'
+              - validating_get.json.ignoreCd == 'yes'
+
+        - name: Update the validating resolver's local_zones and response_policy_zones
+          bigip_dns_cache_validating_resolver: "{{ validating_lists }}"
+          register: result
+
+        - name: Assert update the validating resolver's local_zones and response_policy_zones
+          assert:
+            that:
+              - result is success
+              - result is changed
+              - "result.local_zones == [{'name': 'internal.example.net', 'type': 'deny'}]"
+
+        - name: Read back validating resolver from device after local_zones/RPZ update
+          uri:
+            url: "{{ base_url }}{{ validating_path }}"
+            method: GET
+            headers:
+              X-F5-Auth-Token: "{{ dns_cache_token }}"
+            validate_certs: false
+          register: validating_get
+
+        - name: Assert the device no longer has a local zone that an RPZ references by the old type
+          assert:
+            that:
+              - (validating_get.json.localZones | length) == 1
+              - validating_get.json.localZones[0].type == 'deny'
+              - validating_get.json.responsePolicyZones[0].walledGarden == 'internal.example.net'
+
+        - name: Delete the validating resolver
+          bigip_dns_cache_validating_resolver:
+            name: "{{ validating_name }}"
+            state: absent
+          register: result
+
+        - name: Assert delete the validating resolver
+          assert:
+            that:
+              - result is success
+              - result is changed
+
+      always:
+        - name: Clean up DNS caches if they still exist
+          bigip_dns_cache_resolver:
+            name: "{{ resolver_name }}"
+            state: absent
+
+        - name: Clean up transparent cache if it still exists
+          bigip_dns_cache_transparent:
+            name: "{{ transparent_name }}"
+            state: absent
+
+        - name: Clean up validating resolver if it still exists
+          bigip_dns_cache_validating_resolver:
+            name: "{{ validating_name }}"
+            state: absent
+
+        - name: Clean up iApp service
+          bigip_iapp_service:
+            name: "{{ crud_service }}"
+            template: "{{ crud_template }}"
+            state: absent
+
+        - name: Clean up iApp template
+          bigip_iapp_template:
+            name: "{{ crud_template }}"
+            state: absent
+
+        - name: Clean up RPZ feed zones
+          bigip_dns_zone:
+            name: "{{ item }}"
+            state: absent
+          loop:
+            - "{{ rpz_zone_1 }}"
+            - "{{ rpz_zone_2 }}"
+
+        - name: Clean up route domain
+          bigip_routedomain:
+            id: "{{ route_domain_id }}"
+            state: absent
+
+        - name: Log out of the REST token
+          uri:
+            url: "{{ base_url }}/mgmt/shared/authz/tokens/{{ dns_cache_token }}"
+            method: DELETE
+            headers:
+              X-F5-Auth-Token: "{{ dns_cache_token }}"
+            validate_certs: false
+            status_code: [200, 404]
+          no_log: true

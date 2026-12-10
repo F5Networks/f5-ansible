@@ -23,6 +23,12 @@ LOCAL_ZONE_TYPES = [
 RESPONSE_POLICY_ACTIONS = ['nxdomain', 'walled-garden']
 ROTATE_METHODS = ['none', 'query-id']
 
+# Characters that would let user-supplied local zone data break out of the
+# surrounding tmsh/shell quoting used by local_zones_tmsh_command() below.
+# Legitimate zone names, types and DNS resource record strings never need
+# any of these characters.
+_TMSH_SHELL_FORBIDDEN_CHARS = ['"', '\\', '`', '$', ';', '\n', '\r']
+
 
 def is_clear(value):
     """Returns True when a value asks for a property to be removed."""
@@ -49,6 +55,18 @@ def clearable_string(value):
     if is_clear(value):
         return ''
     return value
+
+
+def clearable_fq_name(partition, value):
+    # The device always returns app_service fully qualified (for example
+    # /Common/foo.app/foo), regardless of how it was set. Without this, a
+    # module value that is not already fully qualified never compares equal
+    # to the device's value, and the module reports a change on every run.
+    if value is None:
+        return None
+    if is_clear(value):
+        return ''
+    return fq_name(partition, value)
 
 
 def _as_list(value):
@@ -173,6 +191,66 @@ def usable_local_zones(value):
             item['type'] = zone['type']
         result.append(item)
     return result
+
+
+def _assert_safe_for_tmsh_shell_command(value, context):
+    # local_zones_tmsh_command() below interpolates this value, unescaped,
+    # into a shell command string executed via the device's
+    # /mgmt/tm/util/bash endpoint. Reject anything that could be used to
+    # break out of the surrounding quotes and inject additional shell/tmsh
+    # commands.
+    for ch in _TMSH_SHELL_FORBIDDEN_CHARS:
+        if ch in value:
+            raise F5ModuleError(
+                "The {0} {1!r} contains a character ({2!r}) that is not allowed.".format(
+                    context, value, ch
+                )
+            )
+
+
+def local_zones_tmsh_command(endpoint, resource, partition, zones):
+    """Build a tmsh command string that sets ``local-zones`` on the given
+    DNS cache resource.
+
+    NOTE: As of BIG-IP 17.5.1, issuing a REST PATCH/PUT with a populated
+    (non-empty) ``localZones`` array fails with the device error
+    '"replace-all-with" unexpected argument', even though the exact same
+    JSON shape is what the device itself returns on GET. This appears to
+    be a firmware bug in how the REST layer translates a populated
+    localZones array into the underlying tmsh command (which does not
+    accept a modify-verb like replace-all-with for this particular
+    property, unlike forward-zones/response-policy-zones). Clearing
+    localZones to an empty array via REST works fine, so only populated
+    writes need this tmsh CLI workaround. Confirmed directly against a
+    live BIG-IP 17.5.1 device for all three cache types (resolver,
+    transparent, validating-resolver).
+
+    ``zones`` entries may include a ``records`` key, so this helper already
+    supports resource records even though, in this change, the module-level
+    ``local_zones`` option does not yet accept ``records`` from the user.
+    """
+    _assert_safe_for_tmsh_shell_command(resource, 'local zone cache resource name')
+    _assert_safe_for_tmsh_shell_command(partition, 'local zone cache resource partition')
+    parts = []
+    for zone in zones:
+        _assert_safe_for_tmsh_shell_command(zone['name'], 'local zone name')
+        body = ['name', zone['name']]
+        if zone.get('type'):
+            _assert_safe_for_tmsh_shell_command(zone['type'], 'local zone type')
+            body.append('type')
+            body.append(zone['type'])
+        if zone.get('records'):
+            for record in zone['records']:
+                _assert_safe_for_tmsh_shell_command(record, 'local zone record')
+            quoted = ' '.join('\\"{0}\\"'.format(r) for r in zone['records'])
+            body.append('records')
+            body.append('add')
+            body.append('{{ {0} }}'.format(quoted))
+        parts.append('{{ {0} }}'.format(' '.join(body)))
+    value = '{{ {0} }}'.format(' '.join(parts))
+    return (
+        'tmsh modify ltm dns cache {0} /{1}/{2} local-zones {3}'
+    ).format(endpoint, partition, resource, value)
 
 
 def module_response_policy_zones(value, partition):
@@ -306,7 +384,7 @@ class DnsCacheModuleParameters(DnsCacheParameters):
 
     @property
     def app_service(self):
-        return clearable_string(self._values['app_service'])
+        return clearable_fq_name(self.partition, self._values['app_service'])
 
     @property
     def forward_zones(self):
@@ -552,17 +630,73 @@ class DnsCacheManager(object):
         self.create_on_device()
         return True
 
-    def create_on_device(self):
-        params = self.changes.api_params()
-        params['name'] = self.want.name
-        params['partition'] = self.want.partition
-        resp = self.client.api.post(self._uri(named=False), json=params)
+    def _extract_local_zones_for_tmsh(self, params):
+        # See local_zones_tmsh_command() for why populated localZones must be
+        # written via tmsh CLI instead of REST PATCH/PUT on this firmware.
+        # An empty list (clearing all local zones) works fine over REST, so
+        # it is intentionally left in params untouched in that case.
+        zones = params.get('localZones')
+        if not zones:
+            return None
+        del params['localZones']
+        return [
+            dict(name=z['tmName'], type=z.get('type'), records=z.get('records', []))
+            for z in zones
+        ]
+
+    def _set_local_zones_via_tmsh(self, zones):
+        command = local_zones_tmsh_command(self.endpoint, self.want.name, self.want.partition, zones)
+        uri = "https://{0}:{1}/mgmt/tm/util/bash".format(
+            self.client.provider['server'],
+            self.client.provider['server_port']
+        )
+        resp = self.client.api.post(uri, json=dict(command='run', utilCmdArgs='-c "{0}"'.format(command)))
+        response = self._check(resp)
+        result = response.get('commandResult', '')
+        if 'Syntax Error' in result or 'error' in result.lower():
+            raise F5ModuleError(result)
+
+    def _create_minimal_resource(self):
+        resp = self.client.api.post(self._uri(named=False), json=dict(
+            name=self.want.name, partition=self.want.partition,
+        ))
         self._check(resp)
+
+    def create_on_device(self):
+        # NOTE: On creation, local_zones (via tmsh) must be applied BEFORE
+        # response_policy_zones (via REST), because the device refuses to
+        # create a response_policy_zones entry whose walled_garden refers
+        # to a local zone that does not exist yet. Confirmed against a
+        # live BIG-IP 17.5.1 device.
+        params = self.changes.api_params()
+        local_zones = self._extract_local_zones_for_tmsh(params)
+        if local_zones:
+            self._create_minimal_resource()
+            self._set_local_zones_via_tmsh(local_zones)
+            if params:
+                resp = self.client.api.patch(self._uri(), json=params)
+                self._check(resp)
+        else:
+            params['name'] = self.want.name
+            params['partition'] = self.want.partition
+            resp = self.client.api.post(self._uri(named=False), json=params)
+            self._check(resp)
         return True
 
     def update_on_device(self):
-        resp = self.client.api.patch(self._uri(), json=self.changes.api_params())
-        self._check(resp)
+        # NOTE: On update, response_policy_zones (via REST) must be applied
+        # BEFORE local_zones (via tmsh), because the device refuses to
+        # remove or retype a local zone that an existing response policy
+        # zone still references as its walled_garden. This is the opposite
+        # order from create_on_device(), where nothing references the local
+        # zones yet. Confirmed against a live BIG-IP 17.5.1 device.
+        params = self.changes.api_params()
+        local_zones = self._extract_local_zones_for_tmsh(params)
+        if params:
+            resp = self.client.api.patch(self._uri(), json=params)
+            self._check(resp)
+        if local_zones:
+            self._set_local_zones_via_tmsh(local_zones)
         return True
 
     def absent(self):

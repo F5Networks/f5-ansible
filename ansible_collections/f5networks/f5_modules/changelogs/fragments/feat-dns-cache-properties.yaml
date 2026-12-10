@@ -15,6 +15,10 @@ minor_changes:
         bigip_dns_cache_resolver - the documented examples and return values now describe the module, replacing
         placeholder entries.
     - >-
+        bigip_dns_cache_resolver, bigip_dns_cache_transparent, bigip_dns_cache_validating_resolver - ``app_service``
+        is treated as a relative name in the module's own partition when it is not already fully qualified,
+        matching how the device always returns this value, and how ``route_domain`` already behaves.
+    - >-
         bigip_dns_cache_transparent - new module to manage transparent DNS caches, including ``local_zones``,
         ``response_policy_zones`` (with ``logs_and_stats_only``), ``rrset_rotate``, the cache sizes,
         ``description``, and ``app_service``.
@@ -24,6 +28,18 @@ minor_changes:
         and ``response_policy_zones`` (with ``logs_and_stats_only``).
     - >-
         bigip_dns_cache_resolver, bigip_dns_cache_transparent, bigip_dns_cache_validating_resolver - ``local_zones``
-        manages the zone ``name`` and ``type``. The resource records of a zone cannot be set through the BIG-IP
-        REST API, so ``records`` is not supported, and changing the zones removes records configured on them
-        with other tools.
+        manages the zone ``name`` and ``type``. The resource records of a zone cannot be set through this module,
+        so ``records`` is not supported, and changing the zones removes records configured on them with other
+        tools. Setting a populated ``local_zones`` list is applied through an internal ``tmsh`` command, since the
+        device's REST API rejects this specific property when written as a plain REST request body. Clearing
+        ``local_zones`` to C(none) is unaffected and continues to use the REST API.
+    - >-
+        bigip_dns_cache_resolver, bigip_dns_cache_transparent, bigip_dns_cache_validating_resolver -
+        ``local_zones`` and ``response_policy_zones`` are applied in the order the device requires: ``local_zones``
+        first when creating a cache, and last when updating one. This matters when a ``response_policy_zones``
+        entry with C(action=walled-garden) references a zone also being set in ``local_zones`` in the same task.
+    - >-
+        bigip_dns_cache_resolver, bigip_dns_cache_transparent, bigip_dns_cache_validating_resolver - the values
+        this module returns for ``local_zones`` and ``response_policy_zones`` after a change use the same
+        friendly option names documented in the module (for example ``walled_garden``), not the device's internal
+        wire format (``walledGarden``).

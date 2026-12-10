@@ -205,6 +205,13 @@ options:
           - Specifies the name of a local zone of this cache that contains the A or AAAA
             records used in the response.
           - Used when C(action) is C(walled-garden).
+          - This must be the name of a zone already present in C(local_zones), either from
+            a previous task or set in the same task. When both C(local_zones) and
+            C(response_policy_zones) are changed in the same task, C(local_zones) is applied
+            first when creating the cache, and last when updating it, because the device does
+            not allow a C(walled_garden) entry to reference a local zone that does not yet
+            exist, nor does it allow removing or changing the type of a local zone that is
+            still referenced by an existing response policy zone.
         type: str
       logs_and_stats_only:
         description:
@@ -635,9 +642,13 @@ class ModuleParameters(DnsCacheModuleParameters, Parameters):
 
 class Changes(Parameters):
     def to_return(self):
+        # NOTE: Uses self._values directly (not getattr(self, returnable)) so that
+        # wire-format-only property overrides on UsableChanges (which convert the
+        # friendly dict shape into the API payload shape) do not leak into the
+        # user-facing RETURN values computed from this method.
         result = {}
         for returnable in self.returnables:
-            result[returnable] = getattr(self, returnable)
+            result[returnable] = self._values[returnable]
         return self._filter_params(result)
 
 
