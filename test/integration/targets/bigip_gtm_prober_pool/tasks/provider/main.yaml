@@ -1,0 +1,4 @@
+---
+
+- import_tasks: prober-pool.yaml
+  tags: prober-pool

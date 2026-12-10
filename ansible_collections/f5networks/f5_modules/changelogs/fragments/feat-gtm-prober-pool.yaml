@@ -1,0 +1,5 @@
+---
+minor_changes:
+    - >-
+        bigip_gtm_prober_pool - new module to create, update, and delete GTM prober pools,
+        manage their ordered ``members``, and set ``lb_method``, ``description``, and ``state``.

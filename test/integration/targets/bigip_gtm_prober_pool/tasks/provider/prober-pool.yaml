@@ -1,0 +1,307 @@
+---
+
+- name: Prober pool - Provision GTM on the device
+  bigip_provision:
+    module: gtm
+    provider: "{{ provider }}"
+  tags:
+    - module-provisioning
+
+- name: Prober pool - Log in to get an auth token for REST verification
+  uri:
+    url: "https://{{ provider.server }}:{{ provider.server_port }}/mgmt/shared/authn/login"
+    method: POST
+    body_format: json
+    body:
+      username: "{{ provider.user }}"
+      password: "{{ provider.password }}"
+      loginProviderName: tmos
+    validate_certs: false
+    status_code: 200
+  register: prober_login
+  no_log: true
+
+- name: Prober pool - Set REST token
+  set_fact:
+    prober_token: "{{ prober_login.json.token.token }}"
+  no_log: true
+
+- name: Prober pool - Assert no leftover objects exist before the test
+  uri:
+    url: "https://{{ provider.server }}:{{ provider.server_port }}{{ item }}"
+    method: GET
+    headers:
+      X-F5-Auth-Token: "{{ prober_token }}"
+    validate_certs: false
+    status_code: 404
+  loop:
+    - "/mgmt/tm/gtm/prober-pool/{{ prober_pool_name }}"
+    - "/mgmt/tm/gtm/server/{{ prober_server_a }}"
+    - "/mgmt/tm/gtm/server/{{ prober_server_b }}"
+    - "/mgmt/tm/gtm/server/{{ prober_server_c }}"
+    - "/mgmt/tm/gtm/datacenter/{{ prober_dc_name }}"
+
+- name: Prober pool - Create datacenter and GTM servers
+  block:
+    - name: Prober pool - Create datacenter
+      bigip_gtm_datacenter:
+        name: "{{ prober_dc_name }}"
+        provider: "{{ provider }}"
+
+    - name: Prober pool - Create GTM servers used as pool members
+      bigip_gtm_server:
+        name: "{{ item.name }}"
+        datacenter: "{{ prober_dc_name }}"
+        server_type: bigip
+        devices:
+          - name: "{{ item.name }}_device"
+            address: "{{ item.address }}"
+        provider: "{{ provider }}"
+      loop:
+        - name: "{{ prober_server_a }}"
+          address: 10.10.10.1
+        - name: "{{ prober_server_b }}"
+          address: 10.10.10.2
+        - name: "{{ prober_server_c }}"
+          address: 10.10.10.3
+
+    - name: Prober pool - Create pool with ordered members
+      bigip_gtm_prober_pool:
+        name: "{{ prober_pool_name }}"
+        description: integration test
+        members:
+          - server: "{{ prober_server_a }}"
+            order: 0
+          - server: "{{ prober_server_b }}"
+            order: 1
+        provider: "{{ provider }}"
+      register: result
+
+    - name: Prober pool - Assert create pool with ordered members
+      assert:
+        that:
+          - result is changed
+          - result.enabled is true
+
+    - name: Prober pool - Read back pool from device after create
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "/mgmt/tm/gtm/prober-pool/{{ prober_pool_name }}?expandSubcollections=true"
+
+    - name: Prober pool - Assert device state after create
+      assert:
+        that:
+          - rest_get.json.enabled is true
+          - rest_get.json.description == 'integration test'
+          - (rest_get.json.membersReference['items'] | default([]) | sort(attribute='order') | map(attribute='fullPath') | list) == ['/Common/prober_server_a', '/Common/prober_server_b']
+
+    - name: Prober pool - Create pool - Idempotent check
+      bigip_gtm_prober_pool:
+        name: "{{ prober_pool_name }}"
+        description: integration test
+        members:
+          - server: "{{ prober_server_a }}"
+            order: 0
+          - server: "{{ prober_server_b }}"
+            order: 1
+        provider: "{{ provider }}"
+      register: result
+
+    - name: Prober pool - Assert create pool - Idempotent check
+      assert:
+        that:
+          - result is not changed
+
+    - name: Prober pool - Add a member and change order
+      bigip_gtm_prober_pool:
+        name: "{{ prober_pool_name }}"
+        members:
+          - server: "{{ prober_server_b }}"
+            order: 0
+          - server: "{{ prober_server_a }}"
+            order: 1
+          - server: "{{ prober_server_c }}"
+            order: 2
+        provider: "{{ provider }}"
+      register: result
+
+    - name: Prober pool - Assert add member and change order
+      assert:
+        that:
+          - result is changed
+
+    - name: Prober pool - Read back pool from device after reorder
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "/mgmt/tm/gtm/prober-pool/{{ prober_pool_name }}?expandSubcollections=true"
+
+    - name: Prober pool - Assert device members and order after reorder
+      assert:
+        that:
+          - (rest_get.json.membersReference['items'] | default([]) | sort(attribute='order') | map(attribute='fullPath') | list) == ['/Common/prober_server_b', '/Common/prober_server_a', '/Common/prober_server_c']
+
+    - name: Prober pool - Reorder Idempotent check
+      bigip_gtm_prober_pool:
+        name: "{{ prober_pool_name }}"
+        members:
+          - server: "{{ prober_server_b }}"
+            order: 0
+          - server: "{{ prober_server_a }}"
+            order: 1
+          - server: "{{ prober_server_c }}"
+            order: 2
+        provider: "{{ provider }}"
+      register: result
+
+    - name: Prober pool - Assert reorder Idempotent check
+      assert:
+        that:
+          - result is not changed
+
+    - name: Prober pool - Disable pool
+      bigip_gtm_prober_pool:
+        name: "{{ prober_pool_name }}"
+        state: disabled
+        provider: "{{ provider }}"
+      register: result
+
+    - name: Prober pool - Assert disable pool
+      assert:
+        that:
+          - result is changed
+          - result.enabled is false
+
+    - name: Prober pool - Read back pool from device after disable
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "/mgmt/tm/gtm/prober-pool/{{ prober_pool_name }}?expandSubcollections=true"
+
+    - name: Prober pool - Assert device disabled after disable
+      assert:
+        that:
+          - rest_get.json.disabled | default(false) is true
+
+    - name: Prober pool - Disable Idempotent check
+      bigip_gtm_prober_pool:
+        name: "{{ prober_pool_name }}"
+        state: disabled
+        provider: "{{ provider }}"
+      register: result
+
+    - name: Prober pool - Assert disable Idempotent check
+      assert:
+        that:
+          - result is not changed
+
+    - name: Prober pool - Enable pool
+      bigip_gtm_prober_pool:
+        name: "{{ prober_pool_name }}"
+        state: enabled
+        provider: "{{ provider }}"
+      register: result
+
+    - name: Prober pool - Assert enable pool
+      assert:
+        that:
+          - result is changed
+          - result.enabled is true
+
+    - name: Prober pool - Read back pool from device after enable
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "/mgmt/tm/gtm/prober-pool/{{ prober_pool_name }}?expandSubcollections=true"
+
+    - name: Prober pool - Assert device enabled after enable
+      assert:
+        that:
+          - rest_get.json.enabled is true
+
+    - name: Prober pool - Remove all members with an empty member list
+      bigip_gtm_prober_pool:
+        name: "{{ prober_pool_name }}"
+        members: []
+        provider: "{{ provider }}"
+      register: result
+
+    - name: Prober pool - Assert remove all members
+      assert:
+        that:
+          - result is changed
+
+    - name: Prober pool - Read back pool from device after member removal
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "/mgmt/tm/gtm/prober-pool/{{ prober_pool_name }}?expandSubcollections=true"
+
+    - name: Prober pool - Assert device has no members after removal
+      assert:
+        that:
+          - (rest_get.json.membersReference | default({})).get('items', []) | length == 0
+
+    - name: Prober pool - Delete pool
+      bigip_gtm_prober_pool:
+        name: "{{ prober_pool_name }}"
+        state: absent
+        provider: "{{ provider }}"
+      register: result
+
+    - name: Prober pool - Assert delete pool
+      assert:
+        that:
+          - result is changed
+
+    - name: Prober pool - Read back pool from device after delete
+      include_tasks: rest-get.yaml
+      vars:
+        rest_path: "/mgmt/tm/gtm/prober-pool/{{ prober_pool_name }}"
+        expected_status: [404]
+
+    - name: Prober pool - Assert device no longer has the pool
+      assert:
+        that:
+          - rest_get.status == 404
+
+    - name: Prober pool - Delete pool - Idempotent check
+      bigip_gtm_prober_pool:
+        name: "{{ prober_pool_name }}"
+        state: absent
+        provider: "{{ provider }}"
+      register: result
+
+    - name: Prober pool - Assert delete pool - Idempotent check
+      assert:
+        that:
+          - result is not changed
+
+  always:
+    - name: Prober pool - Clean up pool if it still exists
+      bigip_gtm_prober_pool:
+        name: "{{ prober_pool_name }}"
+        state: absent
+        provider: "{{ provider }}"
+
+    - name: Prober pool - Clean up GTM servers
+      bigip_gtm_server:
+        name: "{{ item }}"
+        state: absent
+        provider: "{{ provider }}"
+      loop:
+        - "{{ prober_server_a }}"
+        - "{{ prober_server_b }}"
+        - "{{ prober_server_c }}"
+
+    - name: Prober pool - Clean up datacenter
+      bigip_gtm_datacenter:
+        name: "{{ prober_dc_name }}"
+        state: absent
+        provider: "{{ provider }}"
+
+    - name: Prober pool - Log out of the REST token
+      uri:
+        url: "https://{{ provider.server }}:{{ provider.server_port }}/mgmt/shared/authz/tokens/{{ prober_token }}"
+        method: DELETE
+        headers:
+          X-F5-Auth-Token: "{{ prober_token }}"
+        validate_certs: false
+        status_code: [200, 404]
+      no_log: true

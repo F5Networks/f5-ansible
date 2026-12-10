@@ -1,0 +1,11 @@
+---
+
+- name: "Prober pool - REST GET {{ rest_path }}"
+  uri:
+    url: "https://{{ provider.server }}:{{ provider.server_port }}{{ rest_path }}"
+    method: GET
+    headers:
+      X-F5-Auth-Token: "{{ prober_token }}"
+    validate_certs: false
+    status_code: "{{ expected_status | default([200]) }}"
+  register: rest_get
