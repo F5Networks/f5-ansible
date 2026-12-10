@@ -1,0 +1,51 @@
+---
+
+crud_template: dns_cache_templ
+crud_service: dns_cache_service
+crud_service_path: /Common/dns_cache_service.app/dns_cache_service
+
+crud_transparent_full:
+  name: crud_transparent
+  description: Transparent cache
+  app_service: "{{ crud_service_path }}"
+  answer_default_zones: true
+  local_zones:
+    - name: internal.example.net
+      type: static
+    - name: landing.example.net
+      type: transparent
+  msg_cache_size: 2097152
+  response_policy_zones:
+    - name: rpz2.foo.com
+      action: walled-garden
+      walled_garden: landing.example.net
+      logs_and_stats_only: true
+  rrset_cache_size: 20971520
+  rrset_rotate: query-id
+
+crud_transparent_scalars:
+  name: crud_transparent
+  description: Updated transparent cache
+  answer_default_zones: false
+  msg_cache_size: 4194304
+  rrset_cache_size: 41943040
+  rrset_rotate: none
+
+crud_transparent_lists:
+  name: crud_transparent
+  local_zones:
+    - name: internal.example.net
+      type: deny
+  response_policy_zones:
+    - name: rpz1.foo.com
+      action: walled-garden
+      walled_garden: internal.example.net
+
+crud_transparent_final: "{{ crud_transparent_full | combine(crud_transparent_scalars, crud_transparent_lists) }}"
+
+crud_transparent_clear:
+  name: crud_transparent
+  description: none
+  app_service: none
+  local_zones: none
+  response_policy_zones: none

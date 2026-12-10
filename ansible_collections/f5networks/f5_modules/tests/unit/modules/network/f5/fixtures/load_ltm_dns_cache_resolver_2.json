@@ -1,0 +1,66 @@
+{
+    "name": "full",
+    "partition": "Common",
+    "fullPath": "/Common/full",
+    "generation": 1,
+    "allowedQueryTime": 300,
+    "answerDefaultZones": "yes",
+    "appService": "/Common/foo.app/foo",
+    "description": "Recursive resolver",
+    "forwardZones": [
+        {
+            "name": "ext.example.com",
+            "nameservers": [
+                {
+                    "name": "8.8.8.8:53"
+                },
+                {
+                    "name": "8.8.4.4:53"
+                }
+            ]
+        }
+    ],
+    "localZones": [
+        {
+            "tmName": "internal.example.net",
+            "type": "static",
+            "records": [
+                "internal.example.net. 300 IN A 10.10.10.10"
+            ]
+        }
+    ],
+    "maxConcurrentQueries": 2048,
+    "maxConcurrentTcp": 40,
+    "maxConcurrentUdp": 16384,
+    "msgCacheSize": 2097152,
+    "nameserverCacheCount": 20000,
+    "nameserverMinRtt": 100,
+    "nameserverTtl": 1200,
+    "randomizeQueryNameCase": "no",
+    "responsePolicyZones": [
+        {
+            "name": "blocklist_rpz",
+            "partition": "Common",
+            "action": "nxdomain"
+        },
+        {
+            "name": "tracking_rpz",
+            "partition": "Common",
+            "action": "walled-garden",
+            "walledGarden": "landing.example.net",
+            "logsAndStatsOnly": "yes"
+        }
+    ],
+    "rootHints": [
+        "198.41.0.4",
+        "199.9.14.201"
+    ],
+    "routeDomain": "/Common/0",
+    "rrsetCacheSize": 20971520,
+    "rrsetRotate": "query-id",
+    "unwantedQueryReplyThreshold": 1000000,
+    "useIpv4": "yes",
+    "useIpv6": "no",
+    "useTcp": "yes",
+    "useUdp": "yes"
+}

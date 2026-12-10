@@ -294,4 +294,6 @@
 
 
 
+- import_tasks: crud.yaml
+
 - import_tasks: teardown.yaml

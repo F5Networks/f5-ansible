@@ -1,0 +1,11 @@
+---
+
+- name: "GET {{ rest_path }}"
+  uri:
+    url: "{{ rest_base_url }}{{ rest_path }}"
+    method: GET
+    headers:
+      X-F5-Auth-Token: "{{ rest_auth_token }}"
+    validate_certs: "{{ rest_verify_certs }}"
+    status_code: "{{ rest_expected_status | default(200) }}"
+  register: rest_get

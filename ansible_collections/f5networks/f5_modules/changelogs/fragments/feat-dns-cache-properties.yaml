@@ -1,0 +1,29 @@
+---
+minor_changes:
+    - >-
+        bigip_dns_cache_resolver - new options ``description``, ``app_service``, ``allowed_query_time``,
+        ``local_zones``, ``max_concurrent_queries``, ``max_concurrent_tcp``, ``max_concurrent_udp``,
+        ``msg_cache_size``, ``nameserver_cache_count``, ``nameserver_min_rtt``, ``nameserver_ttl``,
+        ``randomize_query_name_case``, ``response_policy_zones``, ``root_hints``, ``rrset_cache_size``,
+        ``rrset_rotate``, ``unwanted_query_reply_threshold``, ``use_ipv4``, ``use_ipv6``, ``use_tcp``,
+        and ``use_udp``, so that every property of a resolver cache can be managed.
+    - >-
+        bigip_dns_cache_resolver - ``forward_zones`` now also accepts an empty list to remove all forward zones,
+        compares zone names without regard to case, rejects duplicate zone names, and sends the nameservers of
+        IPv6 addresses as ``address.port``, the format the BIG-IP documents.
+    - >-
+        bigip_dns_cache_resolver - the documented examples and return values now describe the module, replacing
+        placeholder entries.
+    - >-
+        bigip_dns_cache_transparent - new module to manage transparent DNS caches, including ``local_zones``,
+        ``response_policy_zones`` (with ``logs_and_stats_only``), ``rrset_rotate``, the cache sizes,
+        ``description``, and ``app_service``.
+    - >-
+        bigip_dns_cache_validating_resolver - new module to manage validating resolver DNS caches, including
+        ``trust_anchors``, ``ignore_cd``, ``key_cache_size``, ``prefetch_key``, ``forward_zones``, ``local_zones``,
+        and ``response_policy_zones`` (with ``logs_and_stats_only``).
+    - >-
+        bigip_dns_cache_resolver, bigip_dns_cache_transparent, bigip_dns_cache_validating_resolver - ``local_zones``
+        manages the zone ``name`` and ``type``. The resource records of a zone cannot be set through the BIG-IP
+        REST API, so ``records`` is not supported, and changing the zones removes records configured on them
+        with other tools.

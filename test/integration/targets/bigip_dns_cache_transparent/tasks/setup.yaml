@@ -1,0 +1,20 @@
+---
+
+- name: Create DNS Express zones used as response policy zones
+  bigip_dns_zone:
+    name: "{{ item }}"
+    dns_express:
+      response_policy: yes
+  loop:
+    - rpz1.foo.com
+    - rpz2.foo.com
+
+- name: Create iApp template
+  bigip_iapp_template:
+    content: "{{ lookup('file', 'dns-cache-iapp.tmpl') }}"
+
+- name: Create iApp service from iApp template
+  bigip_iapp_service:
+    name: "{{ crud_service }}"
+    template: "{{ crud_template }}"
+    strict_updates: no

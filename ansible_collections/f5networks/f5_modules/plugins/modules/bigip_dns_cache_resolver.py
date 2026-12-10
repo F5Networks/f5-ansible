@@ -21,6 +21,30 @@ options:
       - Specifies the name of the cache.
     type: str
     required: True
+  description:
+    description:
+      - Specifies a user-defined description of the cache.
+      - To remove the description, specify an empty string or C(none).
+    type: str
+    version_added: "1.43.0"
+  app_service:
+    description:
+      - Specifies the name of the application service to which the cache belongs.
+      - If the C(strict-updates) option is enabled on the application service that owns
+        the cache, only that application service can modify or delete the cache.
+      - To remove the cache from its application service, specify an empty string
+        or C(none).
+    type: str
+    version_added: "1.43.0"
+  allowed_query_time:
+    description:
+      - Specifies the time, in milliseconds, that a query can stay in the queue before a new
+        query replaces it, when the number of concurrent distinct queries exceeds the
+        C(max_concurrent_queries) limit.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(200).
+    type: int
+    version_added: "1.43.0"
   answer_default_zones:
     description:
       - Specifies whether the system answers DNS queries for the default
@@ -31,7 +55,7 @@ options:
   forward_zones:
     description:
       - Forward zones associated with the cache.
-      - To remove all forward zones, specify a value of C(none).
+      - To remove all forward zones, specify an empty list, an empty string, or C(none).
     suboptions:
       name:
         description:
@@ -48,6 +72,7 @@ options:
           address:
             description:
               - Address of recursive nameserver.
+              - Both IPv4 and IPv6 addresses are supported.
             type: str
           port:
             description:
@@ -56,10 +81,210 @@ options:
                 default is C(53).
             type: int
     type: raw
+  local_zones:
+    description:
+      - Zones for which the cache gives authoritative answers.
+      - This is intended for small, simple authoritative data configurations.
+      - The resource records of a zone cannot be set through the REST API, so they are not managed
+        by this module. When the zones are changed, any resource records already configured on
+        them, for example with tmsh, are removed.
+      - To remove all local zones, specify an empty list, an empty string, or C(none).
+    suboptions:
+      name:
+        description:
+          - Specifies the fully qualified name of the zone. It should be the apex of the zone.
+        type: str
+      type:
+        description:
+          - Specifies how a query that does not match a record in the zone is handled.
+          - When C(deny), the query is dropped.
+          - When C(refuse), a REFUSED response is sent.
+          - When C(static), a NODATA or NXDOMAIN response is sent.
+          - When C(transparent), regular cache operation is performed, except for names that
+            would result in NODATA.
+          - When C(type-transparent), the behavior is the same as C(transparent), but NODATA
+            is not returned.
+          - When C(redirect), queries for names beneath the zone are answered with the
+            records of the zone.
+          - When creating a new zone, if this value is not specified, the default is C(transparent).
+        type: str
+        choices:
+          - deny
+          - refuse
+          - static
+          - transparent
+          - type-transparent
+          - redirect
+    type: raw
+    version_added: "1.43.0"
+  max_concurrent_queries:
+    description:
+      - Specifies the maximum number of concurrent distinct queries the resolver uses. A query
+        is identified by its name, type, and class.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(1024).
+    type: int
+    version_added: "1.43.0"
+  max_concurrent_tcp:
+    description:
+      - Specifies the maximum number of concurrent TCP flows the resolver uses.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(20).
+    type: int
+    version_added: "1.43.0"
+  max_concurrent_udp:
+    description:
+      - Specifies the maximum number of concurrent UDP flows the resolver uses.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(8192).
+    type: int
+    version_added: "1.43.0"
+  msg_cache_size:
+    description:
+      - Specifies the maximum size, in bytes, of the DNS message cache.
+      - The value applies to each TMM process, so a platform with several TMMs uses
+        that amount of memory for each of them.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(1048576).
+    type: int
+    version_added: "1.43.0"
+  nameserver_cache_count:
+    description:
+      - Specifies the maximum number of DNS nameservers for which the system caches
+        connection and capability data.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(16536).
+    type: int
+    version_added: "1.43.0"
+  nameserver_min_rtt:
+    description:
+      - Specifies the C(nameserver-min-rtt) setting of the cache, as an integer.
+      - F5 lists this property in the BIG-IP documentation without describing it or its default
+        value, so see the documentation for your BIG-IP version.
+    type: int
+    version_added: "1.43.0"
+  nameserver_ttl:
+    description:
+      - Specifies the time to live, in seconds, of the DNS nameservers in the cache.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(900).
+    type: int
+    version_added: "1.43.0"
+  randomize_query_name_case:
+    description:
+      - When C(true), the resolver randomizes the case of query names.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(true).
+    type: bool
+    version_added: "1.43.0"
+  response_policy_zones:
+    description:
+      - Response policy zones used by the cache.
+      - Only a DNS Express zone that is configured as a response policy zone can be used.
+      - The BIG-IP currently allows only a single response policy zone per cache.
+      - To remove all response policy zones, specify an empty list, an empty string,
+        or C(none).
+    suboptions:
+      name:
+        description:
+          - Specifies the name of the response policy zone.
+        type: str
+      action:
+        description:
+          - Specifies the action to take when a query matches the zone.
+          - When C(nxdomain), an NXDOMAIN response is sent to the client.
+          - When C(walled-garden), the response contains a CNAME to the walled garden zone.
+          - When creating a new response policy zone, if this value is not specified, the
+            default is C(nxdomain).
+        type: str
+        choices:
+          - nxdomain
+          - walled-garden
+      walled_garden:
+        description:
+          - Specifies the name of a local zone of this cache that contains the A or AAAA
+            records used in the response.
+          - Used when C(action) is C(walled-garden).
+        type: str
+      logs_and_stats_only:
+        description:
+          - When C(true), the action is not enforced, but the logs and statistics are updated
+            as if it were.
+        type: bool
+    type: raw
+    version_added: "1.43.0"
+  root_hints:
+    description:
+      - Specifies the IP addresses of the DNS servers the system considers authoritative
+        for the DNS root.
+      - When you specify root hints, the system no longer uses the default root nameservers
+        published by InterNIC.
+      - To go back to the default root nameservers, specify an empty list or C(none).
+    type: list
+    elements: str
+    version_added: "1.43.0"
   route_domain:
     description:
       - Specifies the route domain the resolver uses for outbound traffic.
     type: str
+  rrset_cache_size:
+    description:
+      - Specifies the maximum size, in bytes, of the resource record set cache.
+      - The value applies to each TMM process, so a platform with several TMMs uses
+        that amount of memory for each of them.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(10485760).
+    type: int
+    version_added: "1.43.0"
+  rrset_rotate:
+    description:
+      - Specifies the method used to rotate the resource records of cached responses.
+      - When C(none), the order of the resource records is not modified.
+      - When C(query-id), the order of the resource records depends on the query ID of the client.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(none).
+    type: str
+    choices:
+      - none
+      - query-id
+    version_added: "1.43.0"
+  unwanted_query_reply_threshold:
+    description:
+      - Specifies the number of unsolicited replies that triggers an SNMP trap and a log
+        message. The system always rejects unsolicited replies.
+      - A value of C(0) turns the alert off.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(0).
+    type: int
+    version_added: "1.43.0"
+  use_ipv4:
+    description:
+      - When C(true), the resolver sends DNS queries to IPv4 addresses.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(true).
+    type: bool
+    version_added: "1.43.0"
+  use_ipv6:
+    description:
+      - When C(true), the resolver sends DNS queries to IPv6 addresses.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(true).
+    type: bool
+    version_added: "1.43.0"
+  use_tcp:
+    description:
+      - When C(true), the resolver can send queries over TCP.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(true).
+    type: bool
+    version_added: "1.43.0"
+  use_udp:
+    description:
+      - When C(true), the resolver can send queries over UDP.
+      - When creating a new cache resolver, if this parameter is not specified, the
+        default is C(true).
+    type: bool
+    version_added: "1.43.0"
   state:
     description:
       - When C(present), ensures the resource exists.
@@ -81,7 +306,7 @@ author:
 
 EXAMPLES = r'''
 - name: Create a DNS resolver cache
-  bigip_dns_cache:
+  bigip_dns_cache_resolver:
     name: foo
     answer_default_zones: true
     forward_zones:
@@ -96,28 +321,221 @@ EXAMPLES = r'''
       server: lb.mydomain.com
       user: admin
   delegate_to: localhost
+
+- name: Create a DNS resolver cache that sets every available property
+  bigip_dns_cache_resolver:
+    name: full_resolver
+    description: Recursive resolver for the data center
+    allowed_query_time: 300
+    answer_default_zones: true
+    max_concurrent_queries: 2048
+    max_concurrent_tcp: 40
+    max_concurrent_udp: 16384
+    msg_cache_size: 2097152
+    nameserver_cache_count: 20000
+    nameserver_min_rtt: 100
+    nameserver_ttl: 1200
+    randomize_query_name_case: false
+    rrset_cache_size: 20971520
+    rrset_rotate: query-id
+    unwanted_query_reply_threshold: 1000000
+    use_ipv4: true
+    use_ipv6: false
+    use_tcp: true
+    use_udp: true
+    root_hints:
+      - 198.41.0.4
+      - 199.9.14.201
+    forward_zones:
+      - name: external.example.com
+        nameservers:
+          - address: 8.8.8.8
+          - address: 8.8.4.4
+            port: 53
+    local_zones:
+      - name: internal.example.net
+        type: static
+      - name: landing.example.net
+        type: transparent
+    response_policy_zones:
+      - name: tracking_rpz
+        action: walled-garden
+        walled_garden: landing.example.net
+        logs_and_stats_only: true
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
+
+- name: Change the cache sizes and remove the description
+  bigip_dns_cache_resolver:
+    name: full_resolver
+    msg_cache_size: 4194304
+    rrset_cache_size: 41943040
+    description: none
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
+
+- name: Remove all local zones, response policy zones, and root hints
+  bigip_dns_cache_resolver:
+    name: full_resolver
+    local_zones: none
+    response_policy_zones: none
+    root_hints: none
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
+
+- name: Remove a DNS resolver cache
+  bigip_dns_cache_resolver:
+    name: full_resolver
+    state: absent
+    provider:
+      password: secret
+      server: lb.mydomain.com
+      user: admin
+  delegate_to: localhost
 '''
 
 RETURN = r'''
-param1:
-  description: The new param1 value of the resource.
-  returned: changed
-  type: bool
-  sample: true
-param2:
-  description: The new param2 value of the resource.
+description:
+  description: The description of the cache.
   returned: changed
   type: str
-  sample: Foo is bar
+  sample: Recursive resolver for the data center
+app_service:
+  description: The application service to which the cache belongs.
+  returned: changed
+  type: str
+  sample: /Common/good_service.app/good_service
+allowed_query_time:
+  description: The time, in milliseconds, a query can stay in the queue.
+  returned: changed
+  type: int
+  sample: 300
+answer_default_zones:
+  description: Whether the cache answers queries for the default zones, as C(yes) or C(no).
+  returned: changed
+  type: str
+  sample: 'yes'
+forward_zones:
+  description: The forward zones of the cache.
+  returned: changed
+  type: list
+  sample: [{'name': 'foo.bar.com', 'nameservers': [{'name': '1.2.3.4:53'}]}]
+local_zones:
+  description: The local zones of the cache.
+  returned: changed
+  type: list
+  sample: [{'name': 'internal.example.net', 'type': 'static'}]
+max_concurrent_queries:
+  description: The maximum number of concurrent distinct queries.
+  returned: changed
+  type: int
+  sample: 2048
+max_concurrent_tcp:
+  description: The maximum number of concurrent TCP flows.
+  returned: changed
+  type: int
+  sample: 40
+max_concurrent_udp:
+  description: The maximum number of concurrent UDP flows.
+  returned: changed
+  type: int
+  sample: 16384
+msg_cache_size:
+  description: The maximum size, in bytes, of the DNS message cache.
+  returned: changed
+  type: int
+  sample: 2097152
+nameserver_cache_count:
+  description: The maximum number of DNS nameservers for which data is cached.
+  returned: changed
+  type: int
+  sample: 20000
+nameserver_min_rtt:
+  description: The C(nameserver-min-rtt) setting of the cache.
+  returned: changed
+  type: int
+  sample: 100
+nameserver_ttl:
+  description: The time to live, in seconds, of the DNS nameservers in the cache.
+  returned: changed
+  type: int
+  sample: 1200
+randomize_query_name_case:
+  description: Whether the resolver randomizes the case of query names, as C(yes) or C(no).
+  returned: changed
+  type: str
+  sample: 'no'
+response_policy_zones:
+  description: The response policy zones of the cache.
+  returned: changed
+  type: list
+  sample: [{'name': '/Common/blocklist_rpz', 'action': 'nxdomain'}]
+root_hints:
+  description: The IP addresses of the root nameservers.
+  returned: changed
+  type: list
+  sample: ['198.41.0.4', '199.9.14.201']
+route_domain:
+  description: The route domain the resolver uses for outbound traffic.
+  returned: changed
+  type: str
+  sample: /Common/0
+rrset_cache_size:
+  description: The maximum size, in bytes, of the resource record set cache.
+  returned: changed
+  type: int
+  sample: 20971520
+rrset_rotate:
+  description: The method used to rotate the resource records of cached responses.
+  returned: changed
+  type: str
+  sample: query-id
+unwanted_query_reply_threshold:
+  description: The number of unsolicited replies that triggers an alert.
+  returned: changed
+  type: int
+  sample: 1000000
+use_ipv4:
+  description: Whether the resolver sends queries to IPv4 addresses, as C(yes) or C(no).
+  returned: changed
+  type: str
+  sample: 'yes'
+use_ipv6:
+  description: Whether the resolver sends queries to IPv6 addresses, as C(yes) or C(no).
+  returned: changed
+  type: str
+  sample: 'no'
+use_tcp:
+  description: Whether the resolver can send queries over TCP, as C(yes) or C(no).
+  returned: changed
+  type: str
+  sample: 'yes'
+use_udp:
+  description: Whether the resolver can send queries over UDP, as C(yes) or C(no).
+  returned: changed
+  type: str
+  sample: 'yes'
 '''
 from datetime import datetime
 from ansible.module_utils.basic import (
     AnsibleModule, env_fallback
 )
 
-from ..module_utils.bigip import F5RestClient
 from ..module_utils.common import (
-    F5ModuleError, AnsibleF5Parameters, transform_name, f5_argument_spec, flatten_boolean, fq_name
+    F5ModuleError, AnsibleF5Parameters, f5_argument_spec
+)
+from ..module_utils.dns_cache import (
+    DnsCacheApiParameters, DnsCacheDifference, DnsCacheManager, DnsCacheModuleParameters,
+    DnsCacheUsableChanges, LOCAL_ZONE_TYPES, RESPONSE_POLICY_ACTIONS, ROTATE_METHODS
 )
 from ..module_utils.icontrol import tmos_version
 from ..module_utils.teem import send_teem
@@ -125,362 +543,131 @@ from ..module_utils.teem import send_teem
 
 class Parameters(AnsibleF5Parameters):
     api_map = {
-        'routeDomain': 'route_domain',
+        'allowedQueryTime': 'allowed_query_time',
         'answerDefaultZones': 'answer_default_zones',
+        'appService': 'app_service',
         'forwardZones': 'forward_zones',
+        'localZones': 'local_zones',
+        'maxConcurrentQueries': 'max_concurrent_queries',
+        'maxConcurrentTcp': 'max_concurrent_tcp',
+        'maxConcurrentUdp': 'max_concurrent_udp',
+        'msgCacheSize': 'msg_cache_size',
+        'nameserverCacheCount': 'nameserver_cache_count',
+        'nameserverMinRtt': 'nameserver_min_rtt',
+        'nameserverTtl': 'nameserver_ttl',
+        'randomizeQueryNameCase': 'randomize_query_name_case',
+        'responsePolicyZones': 'response_policy_zones',
+        'rootHints': 'root_hints',
+        'routeDomain': 'route_domain',
+        'rrsetCacheSize': 'rrset_cache_size',
+        'rrsetRotate': 'rrset_rotate',
+        'unwantedQueryReplyThreshold': 'unwanted_query_reply_threshold',
+        'useIpv4': 'use_ipv4',
+        'useIpv6': 'use_ipv6',
+        'useTcp': 'use_tcp',
+        'useUdp': 'use_udp',
     }
 
     api_attributes = [
-        'routeDomain',
+        'allowedQueryTime',
         'answerDefaultZones',
+        'appService',
+        'description',
         'forwardZones',
+        'localZones',
+        'maxConcurrentQueries',
+        'maxConcurrentTcp',
+        'maxConcurrentUdp',
+        'msgCacheSize',
+        'nameserverCacheCount',
+        'nameserverMinRtt',
+        'nameserverTtl',
+        'randomizeQueryNameCase',
+        'responsePolicyZones',
+        'rootHints',
+        'routeDomain',
+        'rrsetCacheSize',
+        'rrsetRotate',
+        'unwantedQueryReplyThreshold',
+        'useIpv4',
+        'useIpv6',
+        'useTcp',
+        'useUdp',
     ]
 
     returnables = [
-        'route_domain',
+        'allowed_query_time',
         'answer_default_zones',
+        'app_service',
+        'description',
         'forward_zones',
+        'local_zones',
+        'max_concurrent_queries',
+        'max_concurrent_tcp',
+        'max_concurrent_udp',
+        'msg_cache_size',
+        'nameserver_cache_count',
+        'nameserver_min_rtt',
+        'nameserver_ttl',
+        'randomize_query_name_case',
+        'response_policy_zones',
+        'root_hints',
+        'route_domain',
+        'rrset_cache_size',
+        'rrset_rotate',
+        'unwanted_query_reply_threshold',
+        'use_ipv4',
+        'use_ipv6',
+        'use_tcp',
+        'use_udp',
     ]
 
-    updatables = [
-        'route_domain',
-        'answer_default_zones',
-        'forward_zones',
-    ]
-
-    @property
-    def route_domain(self):
-        if self._values['route_domain'] is None:
-            return None
-        return fq_name(self.partition, self._values['route_domain'])
-
-    @property
-    def answer_default_zones(self):
-        return flatten_boolean(self._values['answer_default_zones'])
+    updatables = list(returnables)
 
 
-class ApiParameters(Parameters):
-    @property
-    def forward_zones(self):
-        if self._values['forward_zones'] is None:
-            return None
-        result = []
-        for x in self._values['forward_zones']:
-            tmp = dict(
-                name=x['name'],
-                nameservers=[]
-            )
-            if 'nameservers' in x:
-                tmp['nameservers'] = [y['name'] for y in x['nameservers']]
-                tmp['nameservers'].sort()
-            result.append(tmp)
-        return result
+class ApiParameters(DnsCacheApiParameters, Parameters):
+    pass
 
 
-class ModuleParameters(Parameters):
-    @property
-    def forward_zones(self):
-        if self._values['forward_zones'] is None:
-            return None
-        elif self._values['forward_zones'] in ['', 'none']:
-            return ''
-        result = []
-        for x in self._values['forward_zones']:
-            if 'name' not in x:
-                raise F5ModuleError(
-                    "A 'name' key must be provided when specifying a list of forward zones."
-                )
-            tmp = dict(
-                name=x['name'],
-                nameservers=[]
-            )
-            if 'nameservers' in x:
-                for ns in x['nameservers']:
-                    if 'address' not in ns:
-                        raise F5ModuleError(
-                            "An 'address' key must be provided when specifying a list of forward zone nameservers."
-                        )
-                    item = '{0}:{1}'.format(ns['address'], ns.get('port', 53))
-                    tmp['nameservers'].append(item)
-                tmp['nameservers'].sort()
-            result.append(tmp)
-        return result
+class ModuleParameters(DnsCacheModuleParameters, Parameters):
+    pass
 
 
 class Changes(Parameters):
     def to_return(self):
         result = {}
-        try:
-            for returnable in self.returnables:
-                result[returnable] = getattr(self, returnable)
-            result = self._filter_params(result)
-        except Exception:
-            raise
-        return result
+        for returnable in self.returnables:
+            result[returnable] = getattr(self, returnable)
+        return self._filter_params(result)
 
 
-class UsableChanges(Changes):
-    @property
-    def forward_zones(self):
-        if self._values['forward_zones'] is None:
-            return None
-        result = []
-        for x in self._values['forward_zones']:
-            tmp = {'name': x['name']}
-            if 'nameservers' in x:
-                tmp['nameservers'] = []
-                for y in x['nameservers']:
-                    tmp['nameservers'].append(dict(name=y))
-            result.append(tmp)
-        return result
+class UsableChanges(DnsCacheUsableChanges, Changes):
+    pass
 
 
 class ReportableChanges(Changes):
     pass
 
 
-class Difference(object):
-    def __init__(self, want, have=None):
-        self.want = want
-        self.have = have
-
-    def compare(self, param):
-        try:
-            result = getattr(self, param)
-            return result
-        except AttributeError:
-            return self.__default(param)
-
-    def __default(self, param):
-        attr1 = getattr(self.want, param)
-        try:
-            attr2 = getattr(self.have, param)
-            if attr1 != attr2:
-                return attr1
-        except AttributeError:
-            return attr1
-
-    @property
-    def forward_zones(self):
-        if self.want.forward_zones is None:
-            return None
-        if self.have.forward_zones is None and self.want.forward_zones in ['', 'none']:
-            return None
-        if self.have.forward_zones is not None and self.want.forward_zones in ['', 'none']:
-            return []
-        if self.have.forward_zones is None:
-            return dict(
-                forward_zones=self.want.forward_zones
-            )
-
-        want = sorted(self.want.forward_zones, key=lambda x: x['name'])
-        have = sorted(self.have.forward_zones, key=lambda x: x['name'])
-
-        wnames = [x['name'] for x in want]
-        hnames = [x['name'] for x in have]
-
-        if set(wnames) != set(hnames):
-            return dict(
-                forward_zones=self.want.forward_zones
-            )
-
-        for idx, x in enumerate(want):
-            wns = x.get('nameservers', [])
-            hns = have[idx].get('nameservers', [])
-            if set(wns) != set(hns):
-                return dict(
-                    forward_zones=self.want.forward_zones
-                )
+class Difference(DnsCacheDifference):
+    pass
 
 
-class ModuleManager(object):
-    def __init__(self, *args, **kwargs):
-        self.module = kwargs.get('module', None)
-        self.client = F5RestClient(**self.module.params)
-        self.want = ModuleParameters(params=self.module.params)
-        self.have = ApiParameters()
-        self.changes = UsableChanges()
-
-    def _set_changed_options(self):
-        changed = {}
-        for key in Parameters.returnables:
-            if getattr(self.want, key) is not None:
-                changed[key] = getattr(self.want, key)
-        if changed:
-            self.changes = UsableChanges(params=changed)
-
-    def _update_changed_options(self):
-        diff = Difference(self.want, self.have)
-        updatables = Parameters.updatables
-        changed = dict()
-        for k in updatables:
-            change = diff.compare(k)
-            if change is None:
-                continue
-            else:
-                if isinstance(change, dict):
-                    changed.update(change)
-                else:
-                    changed[k] = change
-        if changed:
-            self.changes = UsableChanges(params=changed)
-            return True
-        return False
-
-    def should_update(self):
-        result = self._update_changed_options()
-        if result:
-            return True
-        return False
+class ModuleManager(DnsCacheManager):
+    endpoint = 'resolver'
+    parameters = Parameters
+    module_parameters = ModuleParameters
+    api_parameters = ApiParameters
+    usable_changes = UsableChanges
+    reportable_changes = ReportableChanges
+    difference = Difference
 
     def exec_module(self):
         start = datetime.now().isoformat()
         version = tmos_version(self.client)
-        changed = False
-        result = dict()
-        state = self.want.state
-
-        if state == "present":
-            changed = self.present()
-        elif state == "absent":
-            changed = self.absent()
-
-        reportable = ReportableChanges(params=self.changes.to_return())
-        changes = reportable.to_return()
-        result.update(**changes)
-        result.update(dict(changed=changed))
-        self._announce_deprecations(result)
+        result = self.run()
         send_teem(start, self.client, self.module, version)
         return result
-
-    def _announce_deprecations(self, result):
-        warnings = result.pop('__warnings', [])
-        for warning in warnings:
-            self.client.module.deprecate(
-                msg=warning['msg'],
-                version=warning['version']
-            )
-
-    def present(self):
-        if self.exists():
-            return self.update()
-        else:
-            return self.create()
-
-    def exists(self):
-        errors = [401, 403, 409, 500, 501, 502, 503, 504]
-        uri = "https://{0}:{1}/mgmt/tm/ltm/dns/cache/resolver/{2}".format(
-            self.client.provider['server'],
-            self.client.provider['server_port'],
-            transform_name(self.want.partition, self.want.name)
-        )
-        resp = self.client.api.get(uri)
-        try:
-            response = resp.json()
-        except ValueError as ex:
-            raise F5ModuleError(str(ex))
-
-        if resp.status == 404 or 'code' in response and response['code'] == 404:
-            return False
-        if resp.status in [200, 201] or 'code' in response and response['code'] in [200, 201]:
-            return True
-
-        if resp.status in errors or 'code' in response and response['code'] in errors:
-            if 'message' in response:
-                raise F5ModuleError(response['message'])
-            else:
-                raise F5ModuleError(resp.content)
-
-    def update(self):
-        self.have = self.read_current_from_device()
-        if not self.should_update():
-            return False
-        if self.module.check_mode:
-            return True
-        self.update_on_device()
-        return True
-
-    def remove(self):
-        if self.module.check_mode:
-            return True
-        self.remove_from_device()
-        if self.exists():
-            raise F5ModuleError("Failed to delete the resource.")
-        return True
-
-    def create(self):
-        self._set_changed_options()
-        if self.module.check_mode:
-            return True
-        self.create_on_device()
-        return True
-
-    def create_on_device(self):
-        params = self.changes.api_params()
-        params['name'] = self.want.name
-        params['partition'] = self.want.partition
-        uri = "https://{0}:{1}/mgmt/tm/ltm/dns/cache/resolver/".format(
-            self.client.provider['server'],
-            self.client.provider['server_port']
-        )
-        resp = self.client.api.post(uri, json=params)
-        try:
-            response = resp.json()
-        except ValueError as ex:
-            raise F5ModuleError(str(ex))
-
-        if resp.status in [200, 201] or 'code' in response and response['code'] in [200, 201]:
-            return True
-        raise F5ModuleError(resp.content)
-
-    def update_on_device(self):
-        params = self.changes.api_params()
-        uri = "https://{0}:{1}/mgmt/tm/ltm/dns/cache/resolver/{2}".format(
-            self.client.provider['server'],
-            self.client.provider['server_port'],
-            transform_name(self.want.partition, self.want.name)
-        )
-        resp = self.client.api.patch(uri, json=params)
-        try:
-            response = resp.json()
-        except ValueError as ex:
-            raise F5ModuleError(str(ex))
-
-        if resp.status in [200, 201] or 'code' in response and response['code'] in [200, 201]:
-            return True
-        raise F5ModuleError(resp.content)
-
-    def absent(self):
-        if self.exists():
-            return self.remove()
-        return False
-
-    def remove_from_device(self):
-        uri = "https://{0}:{1}/mgmt/tm/ltm/dns/cache/resolver/{2}".format(
-            self.client.provider['server'],
-            self.client.provider['server_port'],
-            transform_name(self.want.partition, self.want.name)
-        )
-        response = self.client.api.delete(uri)
-        if response.status == 200:
-            return True
-        raise F5ModuleError(response.content)
-
-    def read_current_from_device(self):
-        uri = "https://{0}:{1}/mgmt/tm/ltm/dns/cache/resolver/{2}".format(
-            self.client.provider['server'],
-            self.client.provider['server_port'],
-            transform_name(self.want.partition, self.want.name)
-        )
-        resp = self.client.api.get(uri)
-        try:
-            response = resp.json()
-        except ValueError as ex:
-            raise F5ModuleError(str(ex))
-
-        if resp.status in [200, 201] or 'code' in response and response['code'] in [200, 201]:
-            return ApiParameters(params=response)
-        raise F5ModuleError(resp.content)
 
 
 class ArgumentSpec(object):
@@ -488,7 +675,9 @@ class ArgumentSpec(object):
         self.supports_check_mode = True
         argument_spec = dict(
             name=dict(required=True),
-            route_domain=dict(),
+            description=dict(),
+            app_service=dict(),
+            allowed_query_time=dict(type='int'),
             answer_default_zones=dict(type='bool'),
             forward_zones=dict(
                 type='raw',
@@ -504,6 +693,39 @@ class ArgumentSpec(object):
                     )
                 )
             ),
+            local_zones=dict(
+                type='raw',
+                options=dict(
+                    name=dict(),
+                    type=dict(choices=LOCAL_ZONE_TYPES)
+                )
+            ),
+            max_concurrent_queries=dict(type='int'),
+            max_concurrent_tcp=dict(type='int'),
+            max_concurrent_udp=dict(type='int'),
+            msg_cache_size=dict(type='int'),
+            nameserver_cache_count=dict(type='int'),
+            nameserver_min_rtt=dict(type='int'),
+            nameserver_ttl=dict(type='int'),
+            randomize_query_name_case=dict(type='bool'),
+            response_policy_zones=dict(
+                type='raw',
+                options=dict(
+                    name=dict(),
+                    action=dict(choices=RESPONSE_POLICY_ACTIONS),
+                    walled_garden=dict(),
+                    logs_and_stats_only=dict(type='bool')
+                )
+            ),
+            root_hints=dict(type='list', elements='str'),
+            route_domain=dict(),
+            rrset_cache_size=dict(type='int'),
+            rrset_rotate=dict(choices=ROTATE_METHODS),
+            unwanted_query_reply_threshold=dict(type='int'),
+            use_ipv4=dict(type='bool'),
+            use_ipv6=dict(type='bool'),
+            use_tcp=dict(type='bool'),
+            use_udp=dict(type='bool'),
             state=dict(
                 default='present',
                 choices=['present', 'absent']

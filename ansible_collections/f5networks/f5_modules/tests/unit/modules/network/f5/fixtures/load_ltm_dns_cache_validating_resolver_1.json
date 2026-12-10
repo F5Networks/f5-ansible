@@ -1,0 +1,60 @@
+{
+    "name": "full",
+    "partition": "Common",
+    "fullPath": "/Common/full",
+    "generation": 1,
+    "allowedQueryTime": 300,
+    "answerDefaultZones": "yes",
+    "appService": "/Common/foo.app/foo",
+    "description": "Validating resolver",
+    "forwardZones": [
+        {
+            "name": "ext.example.com",
+            "nameservers": [
+                {
+                    "name": "8.8.8.8:53"
+                }
+            ]
+        }
+    ],
+    "ignoreCd": "yes",
+    "keyCacheSize": 2097152,
+    "localZones": [
+        {
+            "tmName": "internal.example.net",
+            "type": "static",
+            "records": [
+                "internal.example.net. 300 IN A 10.10.10.10"
+            ]
+        }
+    ],
+    "maxConcurrentQueries": 2048,
+    "maxConcurrentTcp": 40,
+    "maxConcurrentUdp": 16384,
+    "msgCacheSize": 2097152,
+    "nameserverCacheCount": 20000,
+    "prefetchKey": "no",
+    "randomizeQueryNameCase": "no",
+    "responsePolicyZones": [
+        {
+            "name": "blocklist_rpz",
+            "partition": "Common",
+            "action": "nxdomain",
+            "logsAndStatsOnly": "no"
+        }
+    ],
+    "rootHints": [
+        "198.41.0.4"
+    ],
+    "routeDomain": "/Common/0",
+    "rrsetCacheSize": 20971520,
+    "rrsetRotate": "query-id",
+    "trustAnchors": [
+        "example.com. 3600 IN DS 12345 8 2 49FD46E6"
+    ],
+    "unwantedQueryReplyThreshold": 1000000,
+    "useIpv4": "yes",
+    "useIpv6": "no",
+    "useTcp": "yes",
+    "useUdp": "yes"
+}

@@ -1,0 +1,35 @@
+{
+    "name": "full",
+    "partition": "Common",
+    "fullPath": "/Common/full",
+    "generation": 1,
+    "answerDefaultZones": "yes",
+    "appService": "/Common/foo.app/foo",
+    "description": "Transparent cache",
+    "localZones": [
+        {
+            "tmName": "internal.example.net",
+            "type": "static",
+            "records": [
+                "internal.example.net. 300 IN A 10.10.10.10"
+            ]
+        }
+    ],
+    "msgCacheSize": 2097152,
+    "responsePolicyZones": [
+        {
+            "name": "blocklist_rpz",
+            "partition": "Common",
+            "action": "nxdomain"
+        },
+        {
+            "name": "tracking_rpz",
+            "partition": "Common",
+            "action": "walled-garden",
+            "walledGarden": "landing.example.net",
+            "logsAndStatsOnly": "yes"
+        }
+    ],
+    "rrsetCacheSize": 20971520,
+    "rrsetRotate": "query-id"
+}
