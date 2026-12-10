@@ -24,6 +24,4 @@ minor_changes:
         and ``response_policy_zones`` (with ``logs_and_stats_only``).
     - >-
         bigip_dns_cache_resolver, bigip_dns_cache_transparent, bigip_dns_cache_validating_resolver - ``local_zones``
-        manages the zone ``name`` and ``type``. The resource records of a zone cannot be set through the BIG-IP
-        REST API, so ``records`` is not supported, and changing the zones removes records configured on them
-        with other tools.
+        manages local-zone names, types, and resource records.

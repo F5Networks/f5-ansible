@@ -1,0 +1,17 @@
+---
+# Run on a non-production device; this creates DNS cache, feed, and nameserver objects.
+# The test validates configuration, not actual RPZ zone transfers or DNS responses.
+- name: Test DNS response policy zones
+  hosts: f5test
+  connection: local
+  gather_facts: false
+  any_errors_fatal: true
+  environment:
+    F5_SERVER: "{{ ansible_host }}"
+    F5_USER: "{{ bigip_username }}"
+    F5_PASSWORD: "{{ bigip_password }}"
+    F5_SERVER_PORT: "{{ bigip_port }}"
+    F5_VALIDATE_CERTS: "{{ validate_certs }}"
+    F5_TEEM: "{{ no_f5_teem }}"
+  roles:
+    - bigip_dns_rpz

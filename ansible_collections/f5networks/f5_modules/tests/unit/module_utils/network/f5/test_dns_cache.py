@@ -20,7 +20,7 @@ from ansible_collections.f5networks.f5_modules.plugins.module_utils.dns_cache im
     DnsCacheApiParameters, DnsCacheDifference, DnsCacheModuleParameters, DnsCacheUsableChanges,
     api_forward_zones, api_local_zones, api_response_policy_zones, api_string_list,
     clearable_string, compare_zones, format_nameserver, is_clear, module_forward_zones,
-    module_local_zones, module_response_policy_zones, module_string_list, squash,
+    local_zones_tmsh_command, module_local_zones, module_response_policy_zones, module_string_list, squash,
     usable_forward_zones, usable_local_zones, usable_response_policy_zones,
     _same_forward_zone, _same_local_zone, _same_response_policy_zone, _zone_key
 )
@@ -147,9 +147,18 @@ class TestLocalZones:
             dict(name='c.example.com', type=None),
         ]
 
-    def test_module_records_are_rejected(self):
-        with pytest.raises(F5ModuleError, match='cannot be set through the REST API'):
-            module_local_zones([dict(name='a.example.com', records=['a.example.com. 60 IN A 1.1.1.1'])])
+    def test_module_records_are_normalized_and_cleared(self):
+        result = module_local_zones([dict(name='a.example.com', records=['a.example.com.  60 IN A 1.1.1.1'])])
+        assert result[0]['records'] == ['a.example.com. 60 IN A 1.1.1.1']
+        for value in ('none', '', []):
+            assert module_local_zones([dict(name='a.example.com', records=value)])[0]['records'] == []
+
+    @pytest.mark.parametrize('records', [
+        'not-a-list', [1], [''], ['a.example.com. 60 IN A 1.1.1.1 | id'],
+    ])
+    def test_module_invalid_records_are_rejected(self, records):
+        with pytest.raises(F5ModuleError):
+            module_local_zones([dict(name='a.example.com', records=records)])
 
     def test_module_zone_without_name_raises(self):
         with pytest.raises(F5ModuleError, match="'name' key"):
@@ -163,6 +172,13 @@ class TestLocalZones:
         with pytest.raises(F5ModuleError, match='more than once'):
             module_local_zones([dict(name='a.example.com'), dict(name='A.EXAMPLE.com.')])
 
+    @pytest.mark.parametrize('value', [
+        'not-a-list', [1], [dict(name='')], [dict(name='a.example.com', typo='static')],
+    ])
+    def test_module_invalid_raw_input_raises(self, value):
+        with pytest.raises(F5ModuleError):
+            module_local_zones(value)
+
     def test_api_zones(self):
         assert api_local_zones(None) is None
         result = api_local_zones([
@@ -172,9 +188,13 @@ class TestLocalZones:
         ])
         assert result == [
             dict(name='a.example.com', type='static'),
-            dict(name='b.example.com', type='redirect'),
+            dict(name='b.example.com', type='redirect', records=['b.example.com. 60 IN A 2.2.2.2']),
             dict(name='c.example.com', type=None),
         ]
+
+    def test_api_invalid_records_are_rejected(self):
+        with pytest.raises(F5ModuleError, match='device returned invalid'):
+            api_local_zones([dict(tmName='a.example.com', records={'invalid': 'record'})])
 
     def test_usable_zones(self):
         assert usable_local_zones(None) is None
@@ -185,6 +205,54 @@ class TestLocalZones:
             dict(tmName='a.example.com', type='static'),
             dict(tmName='b.example.com'),
         ]
+
+
+class TestLocalZonesTmshCommand:
+    def test_command_for_all_cache_types(self):
+        zones = [dict(tmName='garden.example', type='static', records=['garden.example. 60 IN A 192.0.2.1'])]
+        for endpoint in ('resolver', 'transparent', 'validating-resolver'):
+            command = local_zones_tmsh_command(endpoint, 'Common', 'cache', zones)
+            assert command == (
+                'tmsh modify ltm dns cache {0} /Common/cache local-zones '
+                '{{ {{ name garden.example type static records add '
+                '{{ \\"garden.example. 60 IN A 192.0.2.1\\" }} }} }}'.format(endpoint)
+            )
+
+    @pytest.mark.parametrize('value', ['|', '&', '>', '<', '(', ')', '#', "'", '"', '\\', '$', '`', ';', '\n'])
+    def test_rejects_shell_metacharacters_in_every_input(self, value):
+        safe = [dict(tmName='garden.example', type='static', records=['garden.example. 60 IN A 192.0.2.1'])]
+        with pytest.raises(F5ModuleError):
+            local_zones_tmsh_command('resolver', 'Common' + value, 'cache', safe)
+        with pytest.raises(F5ModuleError):
+            local_zones_tmsh_command('resolver', 'Common', 'cache' + value, safe)
+        with pytest.raises(F5ModuleError):
+            local_zones_tmsh_command('resolver', 'Common', 'cache', [dict(tmName='garden' + value)])
+        with pytest.raises(F5ModuleError):
+            local_zones_tmsh_command('resolver', 'Common', 'cache', [dict(tmName='garden', type='static' + value)])
+        with pytest.raises(F5ModuleError):
+            local_zones_tmsh_command('resolver', 'Common', 'cache', [
+                dict(tmName='garden', records=['garden. 60 IN A 192.0.2.1' + value])
+            ])
+
+    def test_rejects_review_payload(self):
+        with pytest.raises(F5ModuleError):
+            local_zones_tmsh_command('resolver', 'Common', 'cache', [
+                dict(tmName='zone1 } } | touch /tmp/pwned_by_ansible #')
+            ])
+
+    def test_rejects_invalid_endpoint_and_record_list(self):
+        with pytest.raises(F5ModuleError):
+            local_zones_tmsh_command('invalid', 'Common', 'cache', [])
+        with pytest.raises(F5ModuleError):
+            local_zones_tmsh_command('resolver', 'Common', 'cache', [dict(tmName='garden', records='record')])
+
+    def test_cache_path_uses_requested_partition(self):
+        zones = [dict(tmName='garden.example')]
+        for name in ('cache', 'Common/cache', '/Common/cache'):
+            assert '/Common/cache local-zones' in local_zones_tmsh_command('resolver', 'Common', name, zones)
+        for name in ('/Other/cache', '../cache', 'folder//cache'):
+            with pytest.raises(F5ModuleError):
+                local_zones_tmsh_command('resolver', 'Common', name, zones)
 
 
 class TestResponsePolicyZones:
@@ -218,6 +286,24 @@ class TestResponsePolicyZones:
     def test_module_duplicate_zone_raises(self):
         with pytest.raises(F5ModuleError, match='more than once'):
             module_response_policy_zones([dict(name='rpz1'), dict(name='/Common/rpz1')], 'Common')
+
+    @pytest.mark.parametrize('value', [
+        'not-a-list',
+        [1],
+        [dict(name='')],
+        [dict(name='rpz1', typo='nxdomain')],
+        [dict(name='rpz1', logs_and_stats_only='invalid')],
+        [dict(name='rpz1', walled_garden=123)],
+        [dict(name='rpz1', walled_garden='/Common/garden.example')],
+        [dict(name='rpz1', action='nxdomain', walled_garden='landing.example.net')],
+    ])
+    def test_module_invalid_raw_input_raises(self, value):
+        with pytest.raises(F5ModuleError):
+            module_response_policy_zones(value, 'Common')
+
+    def test_module_string_boolean_is_normalized(self):
+        zone = module_response_policy_zones([dict(name='rpz1', logs_and_stats_only='false')], 'Common')
+        assert zone[0]['logs_and_stats_only'] == 'no'
 
     def test_api_zones(self):
         assert api_response_policy_zones(None) is None
@@ -381,6 +467,28 @@ class TestParameterMixins:
 class TestDifference:
     def diff(self, want, have):
         return DnsCacheDifference(ModuleParams(params=want), ApiParams(params=have))
+
+    def test_application_service_name_is_partition_qualified(self):
+        d = self.diff(
+            dict(partition='Foo', app_service='service.app/service'),
+            dict(app_service='/Foo/service.app/service'),
+        )
+        assert d.want.app_service == '/Foo/service.app/service'
+        assert d.compare('app_service') is None
+
+        d = self.diff(
+            dict(partition='Foo', app_service='/Other/service.app/service'),
+            dict(app_service='/Other/service.app/service'),
+        )
+        assert d.compare('app_service') is None
+
+    def test_strings_already_clear_when_device_returns_none(self):
+        d = self.diff(
+            dict(description='none', app_service='none'),
+            dict(description='none', app_service='none'),
+        )
+        assert d.compare('description') is None
+        assert d.compare('app_service') is None
 
     def test_strings(self):
         d = self.diff(dict(description='new', app_service='none'), dict(description='old', app_service='/Common/a.app/a'))

@@ -176,6 +176,26 @@ class TestManager(unittest.TestCase):
         assert mm.exec_module()['changed'] is True
         mm.client.api.post.assert_not_called()
 
+    def test_create_with_rpz_records(self):
+        mm = self.manager(
+            local_zones=[dict(name='garden.example', type='static', records=['garden.example. 60 IN A 192.0.2.1'])],
+            response_policy_zones=[dict(name='rpz.example', action='walled-garden', walled_garden='garden.example')],
+        )
+        mm.exists = Mock(return_value=False)
+        mm.client.api.post = Mock(side_effect=[
+            FakeResponse(status=200, body={}),
+            FakeResponse(status=200, body=dict(commandResult='F5_ANSIBLE_LOCAL_ZONES_test\n')),
+        ])
+        mm.client.api.get = Mock(return_value=FakeResponse(status=200, body=dict(localZones=[
+            dict(tmName='garden.example', type='static', records=['garden.example. 60 IN A 192.0.2.1'])
+        ])))
+        mm.client.api.patch = Mock(return_value=FakeResponse(status=200, body={}))
+        with patch('ansible_collections.f5networks.f5_modules.plugins.module_utils.dns_cache.uuid4',
+                   return_value=Mock(hex='test')):
+            assert mm.exec_module()['changed'] is True
+        assert 'tmsh modify ltm dns cache transparent /Common/full' in mm.client.api.post.call_args[1]['json']['utilCmdArgs']
+        assert mm.client.api.patch.call_args[1]['json']['responsePolicyZones'][0]['walledGarden'] == 'garden.example'
+
     def test_idempotent_when_device_matches(self):
         mm = self.manager(**FULL_ARGS)
         self.existing(mm)

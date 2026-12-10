@@ -1,0 +1,14 @@
+---
+- name: Run the cache operation
+  action: "{{ rpz_cache.module }}"
+  args:
+    name: "{{ rpz_cache.name }}"
+    local_zones: "{{ rpz_cache_args.local_zones | default(omit) }}"
+    response_policy_zones: "{{ rpz_cache_args.response_policy_zones | default(omit) }}"
+    state: "{{ rpz_cache_args.state | default(omit) }}"
+  register: rpz_cache_action_result
+  ignore_errors: "{{ rpz_ignore_cache_errors | default(false) | bool }}"
+
+- name: Collect the cache operation result
+  set_fact:
+    rpz_cache_results: "{{ ([] if rpz_cache_index == 0 else rpz_cache_results) + [rpz_cache_action_result | combine({'item': rpz_cache})] }}"

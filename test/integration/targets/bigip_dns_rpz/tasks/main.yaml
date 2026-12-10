@@ -1,0 +1,589 @@
+---
+# Use a non-production device. Actual feed delivery requires a reachable AXFR server.
+- name: Set RPZ test resources
+  set_fact:
+    rpz_base_url: "https://{{ rest_server | default(ansible_host) }}:{{ rest_port | default(bigip_port | default(443)) }}"
+    rpz_validate_certs: "{{ rest_validate_certs | default(validate_certs | default(false)) | bool }}"
+    rpz_caches:
+      - module: f5networks.f5_modules.bigip_dns_cache_resolver
+        endpoint: resolver
+        name: autotool5836_resolver
+      - module: f5networks.f5_modules.bigip_dns_cache_transparent
+        endpoint: transparent
+        name: autotool5836_transparent
+      - module: f5networks.f5_modules.bigip_dns_cache_validating_resolver
+        endpoint: validating-resolver
+        name: autotool5836_validating
+    rpz_safe_to_clean: false
+
+- name: Log in for RPZ REST verification
+  uri:
+    url: "{{ rpz_base_url }}/mgmt/shared/authn/login"
+    method: POST
+    body_format: json
+    body:
+      username: "{{ rest_user | default(bigip_username) }}"
+      password: "{{ rest_password | default(bigip_password) }}"
+      loginProviderName: tmos
+    validate_certs: "{{ rpz_validate_certs }}"
+    status_code: 200
+  register: rpz_login
+  no_log: true
+
+- name: Exercise RPZ configuration
+  block:
+    - name: Check that the RPZ feed and nameserver do not exist
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/{{ item }}"
+        method: GET
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+        status_code: [200, 404]
+      loop:
+        - nameserver/~Common~autotool5836_source
+        - zone/~Common~autotool5836.example
+      register: rpz_feed_precheck
+      no_log: true
+
+    - name: Check that the RPZ caches do not exist
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/cache/{{ item.endpoint }}/~Common~{{ item.name }}"
+        method: GET
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+        status_code: [200, 404]
+      loop: "{{ rpz_caches }}"
+      register: rpz_cache_precheck
+      no_log: true
+
+    - name: Refuse to modify pre-existing RPZ test resources
+      assert:
+        that:
+          - item.status == 404
+        fail_msg: An RPZ test resource already exists; no test resources were changed.
+      loop: "{{ rpz_feed_precheck.results + rpz_cache_precheck.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: Permit cleanup of RPZ test resources
+      set_fact:
+        rpz_safe_to_clean: true
+
+    - name: Create the RPZ feed nameserver
+      bigip_dns_nameserver:
+        name: autotool5836_source
+        address: 192.0.2.53
+
+    - name: Create the DNS Express response policy zone
+      bigip_dns_zone:
+        name: autotool5836.example
+        dns_express:
+          enabled: true
+          server: autotool5836_source
+          response_policy: true
+
+    - name: Read the RPZ feed configuration
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/zone/~Common~autotool5836.example"
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+      register: rpz_feed_get
+      no_log: true
+
+    - name: Assert the feed points to the configured nameserver
+      assert:
+        that:
+          - rpz_feed_get.json.responsePolicy == 'yes'
+          - rpz_feed_get.json.dnsExpressServer == '/Common/autotool5836_source'
+
+    - name: Check mode create for each cache
+      include_tasks:
+        file: cache_action.yaml
+        apply:
+          check_mode: true
+      vars:
+        rpz_cache_args:
+          local_zones:
+            - name: garden.autotool5836.example
+              type: static
+              records:
+                - garden.autotool5836.example. 60 IN A 192.0.2.10
+          response_policy_zones:
+            - name: autotool5836.example
+              action: walled-garden
+              walled_garden: garden.autotool5836.example
+              logs_and_stats_only: true
+      loop: "{{ rpz_caches }}"
+      loop_control:
+        loop_var: rpz_cache
+        index_var: rpz_cache_index
+        label: "{{ rpz_cache.name }}"
+
+    - name: Assert check mode predicts cache creation
+      assert:
+        that:
+          - item is changed
+      loop: "{{ rpz_cache_results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Assert check mode did not create caches
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/cache/{{ item.endpoint }}/~Common~{{ item.name }}"
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+        status_code: 404
+      loop: "{{ rpz_caches }}"
+      no_log: true
+
+    - name: Create caches with RPZ actions and local records
+      include_tasks:
+        file: cache_action.yaml
+      vars:
+        rpz_cache_args:
+          local_zones:
+            - name: garden.autotool5836.example
+              type: static
+              records:
+                - garden.autotool5836.example. 60 IN A 192.0.2.10
+          response_policy_zones:
+            - name: autotool5836.example
+              action: walled-garden
+              walled_garden: garden.autotool5836.example
+              logs_and_stats_only: true
+      loop: "{{ rpz_caches }}"
+      loop_control:
+        loop_var: rpz_cache
+        index_var: rpz_cache_index
+        label: "{{ rpz_cache.name }}"
+
+    - name: Assert cache creation changed
+      assert:
+        that:
+          - item is changed
+      loop: "{{ rpz_cache_results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Read caches after creation
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/cache/{{ item.endpoint }}/~Common~{{ item.name }}"
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+      loop: "{{ rpz_caches }}"
+      register: rpz_created_get
+      no_log: true
+
+    - name: Assert records and RPZ actions on the device
+      assert:
+        that:
+          - item.json.localZones[0].tmName == 'garden.autotool5836.example'
+          - "'garden.autotool5836.example. 60 IN A 192.0.2.10' in item.json.localZones[0].records"
+          - item.json.responsePolicyZones[0].name == 'autotool5836.example'
+          - item.json.responsePolicyZones[0].action == 'walled-garden'
+          - item.json.responsePolicyZones[0].walledGarden == 'garden.autotool5836.example'
+          - item.json.responsePolicyZones[0].logsAndStatsOnly == 'yes'
+      loop: "{{ rpz_created_get.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Reapply caches with RPZ records
+      include_tasks:
+        file: cache_action.yaml
+      vars:
+        rpz_cache_args:
+          local_zones:
+            - name: garden.autotool5836.example
+              type: static
+              records:
+                - garden.autotool5836.example. 60 IN A 192.0.2.10
+          response_policy_zones:
+            - name: autotool5836.example
+              action: walled-garden
+              walled_garden: garden.autotool5836.example
+              logs_and_stats_only: true
+      loop: "{{ rpz_caches }}"
+      loop_control:
+        loop_var: rpz_cache
+        index_var: rpz_cache_index
+        label: "{{ rpz_cache.name }}"
+
+    - name: Assert cache configuration is idempotent
+      assert:
+        that:
+          - item is not changed
+      loop: "{{ rpz_cache_results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Change the RPZ action to NXDOMAIN
+      include_tasks:
+        file: cache_action.yaml
+      vars:
+        rpz_cache_args:
+          response_policy_zones:
+            - name: autotool5836.example
+              action: nxdomain
+              logs_and_stats_only: false
+      loop: "{{ rpz_caches }}"
+      loop_control:
+        loop_var: rpz_cache
+        index_var: rpz_cache_index
+        label: "{{ rpz_cache.name }}"
+
+    - name: Assert RPZ action changes
+      assert:
+        that:
+          - item is changed
+      loop: "{{ rpz_cache_results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Read the changed RPZ actions
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/cache/{{ item.endpoint }}/~Common~{{ item.name }}"
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+      loop: "{{ rpz_caches }}"
+      register: rpz_actions_get
+      no_log: true
+
+    - name: Assert the device uses the NXDOMAIN action
+      assert:
+        that:
+          - item.json.responsePolicyZones[0].action == 'nxdomain'
+          - item.json.responsePolicyZones[0].logsAndStatsOnly == 'no'
+      loop: "{{ rpz_actions_get.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Change the local-zone type without specifying records
+      include_tasks:
+        file: cache_action.yaml
+      vars:
+        rpz_cache_args:
+          local_zones:
+            - name: garden.autotool5836.example
+              type: transparent
+      loop: "{{ rpz_caches }}"
+      loop_control:
+        loop_var: rpz_cache
+        index_var: rpz_cache_index
+        label: "{{ rpz_cache.name }}"
+
+    - name: Assert local-zone type changes
+      assert:
+        that:
+          - item is changed
+      loop: "{{ rpz_cache_results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Read local zones after changing their type
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/cache/{{ item.endpoint }}/~Common~{{ item.name }}"
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+      loop: "{{ rpz_caches }}"
+      register: rpz_preserved_get
+      no_log: true
+
+    - name: Assert omitted local-zone records are preserved
+      assert:
+        that:
+          - item.json.localZones[0].type == 'transparent'
+          - "'garden.autotool5836.example. 60 IN A 192.0.2.10' in item.json.localZones[0].records"
+      loop: "{{ rpz_preserved_get.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Update the local-zone records
+      include_tasks:
+        file: cache_action.yaml
+      vars:
+        rpz_cache_args:
+          local_zones:
+            - name: garden.autotool5836.example
+              type: static
+              records:
+                - garden.autotool5836.example. 60 IN A 192.0.2.11
+      loop: "{{ rpz_caches }}"
+      loop_control:
+        loop_var: rpz_cache
+        index_var: rpz_cache_index
+        label: "{{ rpz_cache.name }}"
+
+    - name: Assert local-zone record changes
+      assert:
+        that:
+          - item is changed
+      loop: "{{ rpz_cache_results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Read the updated local-zone records
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/cache/{{ item.endpoint }}/~Common~{{ item.name }}"
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+      loop: "{{ rpz_caches }}"
+      register: rpz_records_get
+      no_log: true
+
+    - name: Assert the device has the updated record
+      assert:
+        that:
+          - item.json.localZones[0].records == ['garden.autotool5836.example. 60 IN A 192.0.2.11']
+      loop: "{{ rpz_records_get.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Reapply the updated local-zone records
+      include_tasks:
+        file: cache_action.yaml
+      vars:
+        rpz_cache_args:
+          local_zones:
+            - name: garden.autotool5836.example
+              type: static
+              records:
+                - garden.autotool5836.example. 60 IN A 192.0.2.11
+      loop: "{{ rpz_caches }}"
+      loop_control:
+        loop_var: rpz_cache
+        index_var: rpz_cache_index
+        label: "{{ rpz_cache.name }}"
+
+    - name: Assert record updates are idempotent
+      assert:
+        that:
+          - item is not changed
+      loop: "{{ rpz_cache_results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Clear local-zone records
+      include_tasks:
+        file: cache_action.yaml
+      vars:
+        rpz_cache_args:
+          local_zones:
+            - name: garden.autotool5836.example
+              type: static
+              records: []
+      loop: "{{ rpz_caches }}"
+      loop_control:
+        loop_var: rpz_cache
+        index_var: rpz_cache_index
+        label: "{{ rpz_cache.name }}"
+
+    - name: Assert record clearing changed
+      assert:
+        that:
+          - item is changed
+      loop: "{{ rpz_cache_results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Read local zones after clearing records
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/cache/{{ item.endpoint }}/~Common~{{ item.name }}"
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+      loop: "{{ rpz_caches }}"
+      register: rpz_records_cleared_get
+      no_log: true
+
+    - name: Assert records are absent and zones remain
+      assert:
+        that:
+          - item.json.localZones[0].tmName == 'garden.autotool5836.example'
+          - item.json.localZones[0].records | default([]) | length == 0
+      loop: "{{ rpz_records_cleared_get.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Remove RPZ actions and local zones
+      include_tasks:
+        file: cache_action.yaml
+      vars:
+        rpz_cache_args:
+          response_policy_zones: none
+          local_zones: none
+      loop: "{{ rpz_caches }}"
+      loop_control:
+        loop_var: rpz_cache
+        index_var: rpz_cache_index
+        label: "{{ rpz_cache.name }}"
+
+    - name: Assert RPZ and local-zone removal changed
+      assert:
+        that:
+          - item is changed
+      loop: "{{ rpz_cache_results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Read caches after clearing zones
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/cache/{{ item.endpoint }}/~Common~{{ item.name }}"
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+      loop: "{{ rpz_caches }}"
+      register: rpz_cleared_get
+      no_log: true
+
+    - name: Assert RPZ and local zones are absent on the device
+      assert:
+        that:
+          - item.json.responsePolicyZones | default([]) | length == 0
+          - item.json.localZones | default([]) | length == 0
+      loop: "{{ rpz_cleared_get.results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Delete RPZ caches
+      include_tasks:
+        file: cache_action.yaml
+      vars:
+        rpz_cache_args:
+          state: absent
+      loop: "{{ rpz_caches }}"
+      loop_control:
+        loop_var: rpz_cache
+        index_var: rpz_cache_index
+        label: "{{ rpz_cache.name }}"
+
+    - name: Assert cache deletion changed
+      assert:
+        that:
+          - item is changed
+      loop: "{{ rpz_cache_results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Delete RPZ caches again
+      include_tasks:
+        file: cache_action.yaml
+      vars:
+        rpz_cache_args:
+          state: absent
+      loop: "{{ rpz_caches }}"
+      loop_control:
+        loop_var: rpz_cache
+        index_var: rpz_cache_index
+        label: "{{ rpz_cache.name }}"
+
+    - name: Assert cache deletion is idempotent
+      assert:
+        that:
+          - item is not changed
+      loop: "{{ rpz_cache_results }}"
+      loop_control:
+        label: "{{ item.item.name }}"
+
+    - name: Assert caches are absent on the device
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/cache/{{ item.endpoint }}/~Common~{{ item.name }}"
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+        status_code: 404
+      loop: "{{ rpz_caches }}"
+      no_log: true
+
+  always:
+    - name: Clean up RPZ caches
+      include_tasks:
+        file: cache_action.yaml
+      vars:
+        rpz_cache_args:
+          state: absent
+        rpz_ignore_cache_errors: true
+      loop: "{{ rpz_caches }}"
+      loop_control:
+        loop_var: rpz_cache
+        index_var: rpz_cache_index
+        label: "{{ rpz_cache.name }}"
+      when: rpz_safe_to_clean | bool
+
+    - name: Clean up the RPZ feed
+      bigip_dns_zone:
+        name: autotool5836.example
+        state: absent
+      when: rpz_safe_to_clean | bool
+      register: rpz_cleanup_zone
+      ignore_errors: true
+
+    - name: Clean up the RPZ nameserver
+      bigip_dns_nameserver:
+        name: autotool5836_source
+        state: absent
+      when: rpz_safe_to_clean | bool
+      register: rpz_cleanup_nameserver
+      ignore_errors: true
+
+    - name: Verify RPZ caches were removed
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/cache/{{ item.endpoint }}/~Common~{{ item.name }}"
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+        status_code: 404
+      loop: "{{ rpz_caches }}"
+      when: rpz_safe_to_clean | bool
+      register: rpz_cleanup_cache_get
+      no_log: true
+      ignore_errors: true
+
+    - name: Verify RPZ feed resources were removed
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/tm/ltm/dns/{{ item }}"
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+        status_code: 404
+      loop:
+        - nameserver/~Common~autotool5836_source
+        - zone/~Common~autotool5836.example
+      when: rpz_safe_to_clean | bool
+      register: rpz_cleanup_get
+      no_log: true
+      ignore_errors: true
+
+    - name: Log out the RPZ REST token
+      uri:
+        url: "{{ rpz_base_url }}/mgmt/shared/authz/tokens/{{ rpz_login.json.token.token }}"
+        method: DELETE
+        headers:
+          X-F5-Auth-Token: "{{ rpz_login.json.token.token }}"
+        validate_certs: "{{ rpz_validate_certs }}"
+        status_code: [200, 204, 404]
+      register: rpz_cleanup_token
+      no_log: true
+      ignore_errors: true
+
+    - name: Assert RPZ test cleanup succeeded
+      assert:
+        that:
+          - rpz_cache_results | selectattr('failed', 'defined') | selectattr('failed') | list | length == 0
+          - rpz_cleanup_cache_get is not failed
+          - rpz_cleanup_zone is not failed
+          - rpz_cleanup_nameserver is not failed
+          - rpz_cleanup_get is not failed
+      when: rpz_safe_to_clean | bool
+
+    - name: Assert RPZ REST token cleanup succeeded
+      assert:
+        that:
+          - rpz_cleanup_token is not failed

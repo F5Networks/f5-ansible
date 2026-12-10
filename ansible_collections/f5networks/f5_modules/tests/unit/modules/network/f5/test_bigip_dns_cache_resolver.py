@@ -233,7 +233,10 @@ class TestAllProperties(unittest.TestCase):
         assert p.nameserver_min_rtt == 100
         assert p.nameserver_ttl == 1200
         assert p.forward_zones == [dict(name='ext.example.com', nameservers=['8.8.4.4:53', '8.8.8.8:53'])]
-        assert p.local_zones == [dict(name='internal.example.net', type='static')]
+        assert p.local_zones == [dict(
+            name='internal.example.net', type='static',
+            records=['internal.example.net. 300 IN A 10.10.10.10'],
+        )]
         assert p.response_policy_zones[1] == dict(
             name='/Common/tracking_rpz', action='walled-garden', walled_garden='landing.example.net',
             logs_and_stats_only='yes',
@@ -290,6 +293,14 @@ class TestResolverManager(unittest.TestCase):
 
     def patched(self, mm):
         return mm.client.api.patch.call_args[1]['json']
+
+    def local_zone_read_sequence(self, mm, zones):
+        before = load_fixture('load_ltm_dns_cache_resolver_2.json')
+        after = dict(before, localZones=zones)
+        mm.client.api.get = Mock(side_effect=[
+            FakeResponse(status=200, body=before),
+            FakeResponse(status=200, body=after),
+        ])
 
     def test_create_sends_every_property(self):
         mm = self.manager(**FULL_ARGS)
@@ -403,15 +414,141 @@ class TestResolverManager(unittest.TestCase):
             root_hints=['198.41.0.4'],
         )
         self.existing(mm)
+        self.local_zone_read_sequence(mm, [dict(
+            tmName='internal.example.net', type='deny',
+            records=['internal.example.net. 300 IN A 10.10.10.10'],
+        )])
+        mm.client.api.post = Mock(return_value=FakeResponse(
+            status=200, body=dict(commandResult='F5_ANSIBLE_LOCAL_ZONES_test\n')
+        ))
 
-        mm.exec_module()
+        with patch('ansible_collections.f5networks.f5_modules.plugins.module_utils.dns_cache.uuid4',
+                   return_value=Mock(hex='test')):
+            mm.exec_module()
 
         assert self.patched(mm) == dict(
             forwardZones=[dict(name='other.example.com', nameservers=[dict(name='9.9.9.9:53')])],
-            localZones=[dict(tmName='internal.example.net', type='deny')],
             responsePolicyZones=[dict(name='/Common/blocklist_rpz', action='walled-garden', walledGarden='lz', logsAndStatsOnly='no')],
             rootHints=['198.41.0.4'],
         )
+        command = mm.client.api.post.call_args[1]['json']['utilCmdArgs']
+        assert 'internal.example.net. 300 IN A 10.10.10.10' in command
+
+    def test_create_records_before_attaching_response_policy(self):
+        mm = self.manager(
+            local_zones=[dict(name='garden.example', type='static', records=['garden.example. 60 IN A 192.0.2.1'])],
+            response_policy_zones=[dict(name='rpz.example', action='walled-garden', walled_garden='garden.example')],
+        )
+        mm.exists = Mock(return_value=False)
+        mm.client.api.post = Mock(side_effect=[
+            FakeResponse(status=200, body={}),
+            FakeResponse(status=200, body=dict(commandResult='F5_ANSIBLE_LOCAL_ZONES_test\n')),
+        ])
+        mm.client.api.get = Mock(return_value=FakeResponse(status=200, body=dict(localZones=[
+            dict(tmName='garden.example', type='static', records=['garden.example. 60 IN A 192.0.2.1'])
+        ])))
+        mm.client.api.patch = Mock(return_value=FakeResponse(status=200, body={}))
+        with patch('ansible_collections.f5networks.f5_modules.plugins.module_utils.dns_cache.uuid4',
+                   return_value=Mock(hex='test')):
+            result = mm.exec_module()
+        assert result['changed'] is True
+        assert result['local_zones'] == [dict(
+            tmName='garden.example', type='static', records=['garden.example. 60 IN A 192.0.2.1'],
+        )]
+        assert mm.client.api.post.call_args_list[0][1]['json'] == dict(name='full', partition='Common')
+        assert 'garden.example. 60 IN A 192.0.2.1' in mm.client.api.post.call_args_list[1][1]['json']['utilCmdArgs']
+        assert self.patched(mm) == dict(responsePolicyZones=[
+            dict(name='/Common/rpz.example', action='walled-garden', walledGarden='garden.example')
+        ])
+
+    def test_tmsh_failure_is_not_reported_as_success(self):
+        mm = self.manager(local_zones=[dict(name='garden.example', records=['garden.example. 60 IN A 192.0.2.1'])])
+        mm.exists = Mock(return_value=False)
+        mm.client.api.post = Mock(side_effect=[
+            FakeResponse(status=200, body={}),
+            FakeResponse(status=200, body=dict(commandResult='tmsh failed')),
+        ])
+        with pytest.raises(F5ModuleError, match='cache was created.*tmsh failed'):
+            mm.exec_module()
+
+    def test_tmsh_success_requires_matching_device_state(self):
+        mm = self.manager(local_zones=[dict(name='garden.example', records=['garden.example. 60 IN A 192.0.2.1'])])
+        mm.exists = Mock(return_value=False)
+        mm.client.api.post = Mock(side_effect=[
+            FakeResponse(status=200, body={}),
+            FakeResponse(status=200, body=dict(commandResult='F5_ANSIBLE_LOCAL_ZONES_test\n')),
+        ])
+        mm.client.api.get = Mock(return_value=FakeResponse(status=200, body=dict(name='full')))
+        with patch('ansible_collections.f5networks.f5_modules.plugins.module_utils.dns_cache.uuid4',
+                   return_value=Mock(hex='test')):
+            with pytest.raises(F5ModuleError, match='did not return the requested zones and records'):
+                mm.exec_module()
+
+    def test_tmsh_success_with_failed_readback_reports_uncertainty(self):
+        mm = self.manager(local_zones=[dict(name='garden.example', records=['garden.example. 60 IN A 192.0.2.1'])])
+        mm.exists = Mock(return_value=False)
+        mm.client.api.post = Mock(side_effect=[
+            FakeResponse(status=200, body={}),
+            FakeResponse(status=200, body=dict(commandResult='F5_ANSIBLE_LOCAL_ZONES_test\n')),
+        ])
+        mm.client.api.get = Mock(return_value=FakeResponse(status=400, body=dict(message='read failed')))
+        with patch('ansible_collections.f5networks.f5_modules.plugins.module_utils.dns_cache.uuid4',
+                   return_value=Mock(hex='test')):
+            with pytest.raises(F5ModuleError, match='could not be verified.*read failed'):
+                mm.exec_module()
+
+    def test_update_reports_partial_change_if_rest_patch_fails(self):
+        mm = self.manager(
+            description='updated',
+            local_zones=[dict(name='internal.example.net', records=['internal.example.net. 60 IN A 192.0.2.1'])],
+        )
+        self.existing(mm)
+        self.local_zone_read_sequence(mm, [dict(
+            tmName='internal.example.net', type='static',
+            records=['internal.example.net. 60 IN A 192.0.2.1'],
+        )])
+        mm.client.api.post = Mock(return_value=FakeResponse(
+            status=200, body=dict(commandResult='F5_ANSIBLE_LOCAL_ZONES_test\n')
+        ))
+        mm.client.api.patch = Mock(return_value=FakeResponse(status=400, body=dict(message='patch failed')))
+        with patch('ansible_collections.f5networks.f5_modules.plugins.module_utils.dns_cache.uuid4',
+                   return_value=Mock(hex='test')):
+            with pytest.raises(F5ModuleError, match='Local zones were changed.*patch failed'):
+                mm.exec_module()
+
+    def test_clear_records_preserves_omitted_zone_type(self):
+        mm = self.manager(local_zones=[dict(name='internal.example.net', records=[])])
+        self.existing(mm)
+        self.local_zone_read_sequence(mm, [dict(tmName='internal.example.net', type='static')])
+        mm.client.api.post = Mock(return_value=FakeResponse(
+            status=200, body=dict(commandResult='F5_ANSIBLE_LOCAL_ZONES_test\n')
+        ))
+        with patch('ansible_collections.f5networks.f5_modules.plugins.module_utils.dns_cache.uuid4',
+                   return_value=Mock(hex='test')):
+            assert mm.exec_module()['changed'] is True
+        command = mm.client.api.post.call_args[1]['json']['utilCmdArgs']
+        assert 'name internal.example.net type static' in command
+        assert 'records add' not in command
+        mm.client.api.patch.assert_not_called()
+
+    def test_local_zone_records_are_idempotent(self):
+        mm = self.manager(local_zones=[dict(
+            name='internal.example.net',
+            records=['internal.example.net. 300 IN A 10.10.10.10'],
+        )])
+        self.existing(mm)
+        assert mm.exec_module()['changed'] is False
+        mm.client.api.post.assert_not_called()
+
+    def test_check_mode_validates_tmsh_inputs_before_writing(self):
+        mm = self.manager(
+            local_zones=[dict(name='garden | id', records=['garden. 60 IN A 192.0.2.1'])],
+            _ansible_check_mode=True,
+        )
+        mm.exists = Mock(return_value=False)
+        with pytest.raises(F5ModuleError, match='local zone name'):
+            mm.exec_module()
+        mm.client.api.post.assert_not_called()
 
     def test_clear_everything_that_can_be_cleared(self):
         mm = self.manager(
