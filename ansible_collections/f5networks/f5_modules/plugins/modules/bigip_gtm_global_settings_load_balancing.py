@@ -451,7 +451,10 @@ class ArgumentSpec(object):
     def __init__(self):
         self.supports_check_mode = True
         argument_spec = dict((option, dict(type='bool')) for option in FLAGS)
-        argument_spec.update(dict((option, dict(type='int')) for option in VALUES))
+        argument_spec.update(dict(
+            (option, dict(type='int'))
+            for option in VALUES if option != 'failure_rcode'
+        ))
         argument_spec['failure_rcode'] = dict(choices=FAILURE_RCODES)
         self.argument_spec = {}
         self.argument_spec.update(f5_argument_spec)
