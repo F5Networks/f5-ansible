@@ -1,0 +1,6 @@
+---
+bugfixes:
+    - >-
+        bigip_dns_cache_resolver, bigip_dns_cache_transparent, bigip_dns_cache_validating_resolver -
+        qualify relative ``app_service`` names and treat device-reported ``none`` values for
+        ``app_service`` and ``description`` as unset, preventing unnecessary changes.

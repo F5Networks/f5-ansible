@@ -1,0 +1,12 @@
+---
+minor_changes:
+    - >-
+        bigip_dns_cache_resolver, bigip_dns_cache_transparent, bigip_dns_cache_validating_resolver -
+        support local-zone resource records for response-policy walled gardens. Record changes use tmsh
+        through the BIG-IP bash utility with strict input validation. Existing records on retained zones
+        are preserved when omitted.
+bugfixes:
+    - >-
+        bigip_dns_cache_resolver, bigip_dns_cache_transparent, bigip_dns_cache_validating_resolver -
+        reject invalid local-zone and response-policy-zone entries and boolean values instead of silently
+        accepting malformed raw input.

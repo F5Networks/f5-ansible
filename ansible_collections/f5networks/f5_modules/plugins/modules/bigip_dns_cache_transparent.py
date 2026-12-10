@@ -30,6 +30,7 @@ options:
   app_service:
     description:
       - Specifies the name of the application service to which the cache belongs.
+      - If the name is not fully qualified, the module uses C(partition).
       - If the C(strict-updates) option is enabled on the application service that owns
         the cache, only that application service can modify or delete the cache.
       - To remove the cache from its application service, specify an empty string
@@ -46,9 +47,11 @@ options:
     description:
       - Zones for which the cache gives authoritative answers.
       - This is intended for small, simple authoritative data configurations.
-      - The resource records of a zone cannot be set through the REST API, so they are not managed
-        by this module. When the zones are changed, any resource records already configured on
-        them, for example with tmsh, are removed.
+      - Records are applied through the BIG-IP bash utility and tmsh because the REST API does not
+        accept them. The provider account must have permission to use this utility.
+      - When a zone is retained and C(records) is omitted, its existing records are preserved.
+      - The tmsh path accepts ASCII letters, digits, C(_), C(.), C(-), C(/), and C(:) in cache
+        and partition names, and ASCII letters, digits, C(_), C(.), and C(-) in zone names.
       - To remove all local zones, specify an empty list, an empty string, or C(none).
     suboptions:
       name:
@@ -76,6 +79,12 @@ options:
           - transparent
           - type-transparent
           - redirect
+      records:
+        description:
+          - Fully specified resource records, including name, TTL, class, type, and data.
+          - 'Each record accepts ASCII letters, digits, spaces, and C(_ . / : + @ % = -).'
+          - To remove all records from this zone, specify an empty list, an empty string, or C(none).
+        type: raw
     type: raw
   msg_cache_size:
     description:
@@ -89,6 +98,8 @@ options:
     description:
       - Response policy zones used by the cache.
       - Only a DNS Express zone that is configured as a response policy zone can be used.
+      - The zone must receive a successful transfer from its authoritative server before its
+        policy records can be used.
       - The BIG-IP currently allows only a single response policy zone per cache.
       - To remove all response policy zones, specify an empty list, an empty string,
         or C(none).
@@ -112,7 +123,9 @@ options:
         description:
           - Specifies the name of a local zone of this cache that contains the A or AAAA
             records used in the response.
+          - Use the local zone name without a partition prefix.
           - Used when C(action) is C(walled-garden).
+          - Cannot be specified when C(action) is C(nxdomain).
         type: str
       logs_and_stats_only:
         description:
@@ -182,6 +195,8 @@ EXAMPLES = r'''
         type: static
       - name: landing.example.net
         type: transparent
+        records:
+          - landing.example.net. 300 IN A 192.0.2.10
     response_policy_zones:
       - name: tracking_rpz
         action: walled-garden
@@ -247,7 +262,7 @@ local_zones:
   description: The local zones of the cache.
   returned: changed
   type: list
-  sample: [{'name': 'internal.example.net', 'type': 'static'}]
+  sample: [{'tmName': 'internal.example.net', 'type': 'static', 'records': ['internal.example.net. 60 IN A 192.0.2.10']}]
 msg_cache_size:
   description: The maximum size, in bytes, of the DNS message cache.
   returned: changed
@@ -378,7 +393,8 @@ class ArgumentSpec(object):
                 type='raw',
                 options=dict(
                     name=dict(),
-                    type=dict(choices=LOCAL_ZONE_TYPES)
+                    type=dict(choices=LOCAL_ZONE_TYPES),
+                    records=dict(type='raw')
                 )
             ),
             msg_cache_size=dict(type='int'),
